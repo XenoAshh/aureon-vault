@@ -32,13 +32,33 @@ class AureonSentinelService : Service() {
         const val CHANNEL_STATUS = "aureon_sentinel_status"
         const val CHANNEL_DROPS = "aureon_free_drops"
         const val STATUS_NOTIF_ID = 7001
+        const val SUMMARY_DROP_NOTIF_ID = 7002
 
         const val ACTION_RUN_NOW = "com.aureon.vault.RUN_NOW"
         const val EXTRA_OPEN_URL = "open_url"
 
+        private val PACK_OR_DLC_REGEX = Pattern.compile(
+            "\\b(starter\\s*pack|character\\s*pack|train\\s*pack|upgrade\\s*pack|founder.?s?\\s*pack|supporter\\s*pack|costume\\s*pack|skin\\s*pack|weapon\\s*pack|bundle|dlc|add-on|addon|season\\s*pass|expansion|soundtrack|ost|artbook|currency|coins|gems|loot\\s*box|demo|playtest|beta\\s*access|prologue|trailer)\\b",
+            Pattern.CASE_INSENSITIVE
+        )
+
+        private val AI_OR_SLOP_REGEX = Pattern.compile(
+            "(ai[- ]generated|artificial\\s+intelligence|generative\\s+ai|midjourney|stable\\s+diffusion|dall-e|chatgpt|made\\s+with\\s+ai|visual\\s*novel|dating\\s*sim|hentai|waifu|mahjong|solitaire|jigsaw|coloring\\s*book|comic\\s*book|interactive\\s*fiction|ecchi|nsfw|furry|pinlody)",
+            Pattern.CASE_INSENSITIVE
+        )
+
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        fun isEligibleGame(title: String, appType: String?, description: String): Boolean {
+            if (appType != null && appType.isNotEmpty() && !appType.equals("game", ignoreCase = true)) {
+                return false
+            }
+            if (PACK_OR_DLC_REGEX.matcher(title).find()) return false
+            if (AI_OR_SLOP_REGEX.matcher("$title $description").find()) return false
+            return true
+        }
 
         fun createChannels(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -53,10 +73,10 @@ class AureonSentinelService : Service() {
                 }
                 val dropsChannel = NotificationChannel(
                     CHANNEL_DROPS,
-                    "Free Game Claims & Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
+                    "Free Game Summary Alerts",
+                    NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Alerts when Steam or Epic free drops are claimed or ready"
+                    description = "Single summary alert when new free full games are claimed or ready"
                 }
                 nm.createNotificationChannel(statusChannel)
                 nm.createNotificationChannel(dropsChannel)
@@ -68,7 +88,7 @@ class AureonSentinelService : Service() {
             title: String,
             body: String,
             openUrl: String,
-            id: Int
+            id: Int = SUMMARY_DROP_NOTIF_ID
         ) {
             createChannels(context)
             val intent = Intent(context, MainActivity::class.java).apply {
@@ -117,7 +137,7 @@ class AureonSentinelService : Service() {
         val intervalMinutes = prefs.getInt("intervalMinutes", 30).coerceIn(15, 360)
 
         val statusNotif = buildStatusNotification(
-            "Watching Epic, Steam & Giveaways every ${intervalMinutes}m"
+            "Watching full games on Steam & Epic every ${intervalMinutes}m"
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -184,7 +204,7 @@ class AureonSentinelService : Service() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val steamAuto = prefs.getBoolean("steamAutoClaim", true)
         val epicAuto = prefs.getBoolean("epicAutoClaim", true)
-        val notifyNew = prefs.getBoolean("notifyNewDrops", true)
+        val notifyNew = prefs.getBoolean("notifyNewDrops", false)
         val steamLoginSecure = prefs.getString("steamLoginSecure", "") ?: ""
         val steamSessionId = prefs.getString("steamSessionId", "") ?: ""
 
@@ -192,13 +212,13 @@ class AureonSentinelService : Service() {
         val ownedSteamSet = prefs.getStringSet("ownedSteamAppIds", emptySet()) ?: emptySet()
         val claimedSet = (prefs.getStringSet("claimedDropIds", emptySet()) ?: emptySet()).toMutableSet()
 
-        var claimedNow = 0
-        var spottedEpic = 0
+        val claimedNames = mutableListOf<String>()
+        val epicReadyNames = mutableListOf<String>()
 
-        // 1. Check Steam 100% Off Free Promotions & auto-claim via authenticated session cookies
+        // 1. Check Steam 100% Off Full Games Only (category1=998)
         if (steamAuto && steamLoginSecure.isNotEmpty() && steamSessionId.isNotEmpty()) {
             try {
-                val jsonStr = httpGet("https://store.steampowered.com/search/results/?maxprice=free&specials=1&json=1")
+                val jsonStr = httpGet("https://store.steampowered.com/search/results/?maxprice=free&specials=1&category1=998&json=1")
                 val obj = JSONObject(jsonStr)
                 val items = obj.optJSONArray("items") ?: JSONArray()
                 val appPattern = Pattern.compile("/apps/(\\d+)/")
@@ -211,11 +231,12 @@ class AureonSentinelService : Service() {
                     val appId = m.group(1) ?: continue
                     val dropId = "steam_free_$appId"
                     if (ownedSteamSet.contains(appId) || claimedSet.contains(dropId)) continue
+                    if (!isEligibleGame(name, null, "")) continue
 
-                    val subId = fetchFreeSteamSubId(appId) ?: continue
+                    val subId = fetchFreeSteamSubIdIfEligible(appId) ?: continue
                     val claimed = postSteamAddFreeLicense(appId, subId, steamLoginSecure, steamSessionId)
                     if (claimed) {
-                        claimedNow++
+                        claimedNames.add(name)
                         claimedSet.add(dropId)
                         seenSet.add(dropId)
                         appendNativeLog(
@@ -223,25 +244,16 @@ class AureonSentinelService : Service() {
                             title = name,
                             store = "steam",
                             outcome = "claimed",
-                            message = "Auto-claimed in background Sentinel",
+                            message = "Auto-claimed full game in background Sentinel",
                             worthUsd = 0.0,
                             url = "https://store.steampowered.com/app/$appId/"
                         )
-                        if (notifyNew) {
-                            postAlertNotification(
-                                this,
-                                "Auto-Claimed on Steam",
-                                "$name added to your library automatically!",
-                                "https://store.steampowered.com/app/$appId/",
-                                8000 + i
-                            )
-                        }
                     }
                 }
             } catch (_: Exception) {}
         }
 
-        // 2. Check Epic Official Free Games Promotions
+        // 2. Check Epic Official Free Full Games (no packs/DLCs, no AI/comic slop)
         if (epicAuto) {
             try {
                 val epicStr = httpGet(
@@ -256,6 +268,11 @@ class AureonSentinelService : Service() {
                 for (i in 0 until elements.length()) {
                     val el = elements.optJSONObject(i) ?: continue
                     val title = el.optString("title", "")
+                    val desc = el.optString("description", "")
+                    val offerType = el.optString("offerType", "")
+                    if (offerType == "DLC" || offerType == "ADD_ON") continue
+                    if (!isEligibleGame(title, null, desc)) continue
+
                     val id = el.optString("id", title)
                     val dropId = "epic_free_$id"
                     val promos = el.optJSONObject("promotions") ?: continue
@@ -279,7 +296,7 @@ class AureonSentinelService : Service() {
 
                     if (!seenSet.contains(dropId) && !claimedSet.contains(dropId)) {
                         seenSet.add(dropId)
-                        spottedEpic++
+                        epicReadyNames.add(title)
                         val slug = el.optString("urlSlug", "")
                         val url = if (slug.isNotEmpty()) {
                             "https://store.epicgames.com/en-US/p/$slug"
@@ -291,19 +308,10 @@ class AureonSentinelService : Service() {
                             title = title,
                             store = "epic",
                             outcome = "needs_verify",
-                            message = "Spotted live free on Epic Games in background",
+                            message = "New full Epic game free right now",
                             worthUsd = 0.0,
                             url = url
                         )
-                        if (notifyNew) {
-                            postAlertNotification(
-                                this,
-                                "Free Epic Game Live: $title",
-                                "Tap to complete your 1-click free claim in Aureon Vault.",
-                                url,
-                                9000 + i
-                            )
-                        }
                     }
                 }
             } catch (_: Exception) {}
@@ -314,21 +322,44 @@ class AureonSentinelService : Service() {
             .putStringSet("claimedDropIds", claimedSet)
             .apply()
 
+        // Single coalesced summary notification — NEVER spam multiple notifications
+        if (notifyNew && (claimedNames.isNotEmpty() || epicReadyNames.isNotEmpty())) {
+            val parts = mutableListOf<String>()
+            if (claimedNames.isNotEmpty()) {
+                parts.add("Claimed: ${claimedNames.joinToString(", ")}")
+            }
+            if (epicReadyNames.isNotEmpty()) {
+                parts.add("Epic Free: ${epicReadyNames.joinToString(", ")}")
+            }
+            postAlertNotification(
+                this,
+                "Aureon Vault • Free Games",
+                parts.joinToString(" · "),
+                "",
+                SUMMARY_DROP_NOTIF_ID
+            )
+        }
+
         val timeStr = SimpleDateFormat("h:mm a", Locale.US).format(Date())
         val summary = when {
-            claimedNow > 0 -> "Last check $timeStr • Claimed $claimedNow new Steam drop(s)"
-            spottedEpic > 0 -> "Last check $timeStr • $spottedEpic new Epic freebie ready"
-            else -> "Last check $timeStr • Watching Steam, Epic & Giveaways"
+            claimedNames.isNotEmpty() -> "Last check $timeStr • Claimed ${claimedNames.size} Steam game(s)"
+            epicReadyNames.isNotEmpty() -> "Last check $timeStr • ${epicReadyNames.size} Epic game(s) ready"
+            else -> "Last check $timeStr • Watching full Steam & Epic games"
         }
         updateStatusText(summary)
     }
 
-    private fun fetchFreeSteamSubId(appId: String): String? {
+    private fun fetchFreeSteamSubIdIfEligible(appId: String): String? {
         val raw = httpGet("https://store.steampowered.com/api/appdetails?appids=$appId&cc=US&l=en")
         val root = JSONObject(raw)
         val entry = root.optJSONObject(appId) ?: return null
         if (!entry.optBoolean("success", false)) return null
         val data = entry.optJSONObject("data") ?: return null
+        val appType = data.optString("type", "game")
+        val name = data.optString("name", "")
+        val desc = "${data.optString("short_description", "")} ${data.optString("detailed_description", "")}"
+        if (!isEligibleGame(name, appType, desc)) return null
+
         val po = data.optJSONObject("price_overview")
         if (po != null) {
             val pct = po.optInt("discount_percent", 0)
@@ -358,29 +389,41 @@ class AureonSentinelService : Service() {
         steamLoginSecure: String,
         sessionId: String
     ): Boolean {
-        val conn = (URL("https://store.steampowered.com/checkout/addfreelicense/$subId")
-            .openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 12000
-            readTimeout = 12000
-            doOutput = true
-            setRequestProperty("User-Agent", "AureonVault/1.0 (android-sentinel)")
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            setRequestProperty("Origin", "https://store.steampowered.com")
-            setRequestProperty("Referer", "https://store.steampowered.com/app/$appId/")
-            setRequestProperty("Cookie", "steamLoginSecure=$steamLoginSecure; sessionid=$sessionId")
+        val endpoints = listOf(
+            "https://store.steampowered.com/checkout/addfreelicense/$subId",
+            "https://store.steampowered.com/freelicense/addfreelicense/$subId"
+        )
+        for (ep in endpoints) {
+            try {
+                val conn = (URL(ep).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 12000
+                    readTimeout = 12000
+                    doOutput = true
+                    setRequestProperty("User-Agent", "AureonVault/1.0 (android-sentinel)")
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    setRequestProperty("Origin", "https://store.steampowered.com")
+                    setRequestProperty("Referer", "https://store.steampowered.com/app/$appId/")
+                    setRequestProperty("Cookie", "steamLoginSecure=$steamLoginSecure; sessionid=$sessionId")
+                }
+                OutputStreamWriter(conn.outputStream).use {
+                    it.write("action=add_to_cart&sessionid=${URLEncoder.encode(sessionId, "UTF-8")}&ajax=true")
+                }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText()?.lowercase(Locale.US) ?: ""
+                if (code == 200 && (
+                    body == "[]" ||
+                        body.contains("has been added") ||
+                        body.contains("your account now has") ||
+                        body.contains("addfreelicense")
+                    )
+                ) {
+                    return true
+                }
+            } catch (_: Exception) {}
         }
-        OutputStreamWriter(conn.outputStream).use {
-            it.write("action=add_to_cart&sessionid=${URLEncoder.encode(sessionId, "UTF-8")}&ajax=1")
-        }
-        val code = conn.responseCode
-        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()?.readText()?.lowercase(Locale.US) ?: ""
-        return code == 200 && (
-            body.contains("has been added") ||
-                body.contains("your account now has") ||
-                body.contains("addfreelicense")
-            )
+        return false
     }
 
     private fun httpGet(urlStr: String): String {

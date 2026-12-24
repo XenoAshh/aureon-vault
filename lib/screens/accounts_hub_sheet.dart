@@ -372,24 +372,43 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                           ),
                           const SizedBox(height: 6),
                           _OptionSwitchRow(
+                            title: 'Block Starter Packs & DLCs',
+                            subtitle:
+                                'Claim standalone full games only (skip add-on packs)',
+                            value: settings.blockPacksAndDlc,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(blockPacksAndDlc: v),
+                            ),
+                          ),
+                          _OptionSwitchRow(
+                            title: 'Block AI & Comic/VN Slop',
+                            subtitle:
+                                'Reject AI-generated, comic, visual novel & asset-flip games',
+                            value: settings.blockAiAndComicSlop,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(blockAiAndComicSlop: v),
+                            ),
+                          ),
+                          _OptionSwitchRow(
+                            title: 'Summary Notifications',
+                            subtitle:
+                                'Max 1 single alert for new games (keep OFF for zero alerts)',
+                            value: settings.notifyOnNewFreeDrops &&
+                                !settings.quietMode,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(
+                                notifyOnNewFreeDrops: v,
+                                quietMode: !v,
+                              ),
+                            ),
+                          ),
+                          _OptionSwitchRow(
                             title: 'GOG & Indie Giveaways',
                             subtitle:
                                 'Also scan GamerPower freebies beyond Steam & Epic',
                             value: settings.watchGogGiveaways,
                             onChanged: (v) => widget.appState.updateSettings(
                               settings.copyWith(watchGogGiveaways: v),
-                            ),
-                          ),
-                          _OptionSwitchRow(
-                            title: 'Sleep Quiet Mode',
-                            subtitle:
-                                'Keep claiming overnight silently without wake alerts',
-                            value: settings.quietMode,
-                            onChanged: (v) => widget.appState.updateSettings(
-                              settings.copyWith(
-                                quietMode: v,
-                                notifyOnNewFreeDrops: !v,
-                              ),
                             ),
                           ),
                           _OptionSwitchRow(
@@ -425,6 +444,27 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                                   }
                                 },
                               ),
+                              if (widget.appState.isWindowsPc)
+                                GlossyFilterPill(
+                                  label: 'Sync Installed PC Games',
+                                  selected: false,
+                                  icon: Icons.computer_rounded,
+                                  onTap: () async {
+                                    final messenger =
+                                        ScaffoldMessenger.of(context);
+                                    final count = await widget.appState
+                                        .syncPcLocalGames();
+                                    if (mounted) {
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Found $count installed Steam/Epic games on PC!',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
                               GlossyFilterPill(
                                 label: 'Test Alert',
                                 selected: false,

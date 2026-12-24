@@ -3,23 +3,41 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../models/game_models.dart';
+import 'artwork_resolver.dart';
+import 'content_filter_service.dart';
 import 'deals_service.dart';
 import 'epic_service.dart';
 import 'native_sentinel_bridge.dart';
+import 'pc_local_scanner.dart';
 import 'steam_service.dart';
 import 'storage_service.dart';
 
-enum LibraryFilter { all, steam, epic, autoClaimed }
+enum LibraryFilter { all, steam, epic, installed, autoClaimed }
 
 enum LibrarySort { mostPlayed, alphabetical, steamFirst, epicFirst }
 
 enum DealTierFilter { allDiscounts, deep75, extreme90, free100, watchlist }
+
+class SingleDropClaimOutcome {
+  final bool claimed;
+  final bool alreadyOwned;
+  final bool openWebView;
+  final String message;
+
+  const SingleDropClaimOutcome({
+    this.claimed = false,
+    this.alreadyOwned = false,
+    this.openWebView = false,
+    required this.message,
+  });
+}
 
 class AppState extends ChangeNotifier {
   final StorageService _storage = StorageService();
   final SteamService _steam = SteamService();
   final EpicService _epic = EpicService();
   final DealsService _dealsService = DealsService();
+  final ArtworkResolverService _artworkResolver = ArtworkResolverService();
   final NativeSentinelBridge _bridge = NativeSentinelBridge();
   final Random _random = Random();
 
@@ -28,6 +46,11 @@ class AppState extends ChangeNotifier {
   List<GameDeal> _watchlist = [];
   List<FreeDropItem> _freeDrops = [];
   List<ClaimLogEntry> _claimLogs = [];
+
+  Set<String> _linkedPortals = {};
+  Set<String> _ignoredDropIds = {};
+  final Set<String> _claimingDropIds = {};
+  final Set<String> _notifiedDropIds = {};
 
   LinkedAccount _steamAccount = const LinkedAccount(store: StorePlatform.steam);
   LinkedAccount _epicAccount = const LinkedAccount(store: StorePlatform.epic);
@@ -38,6 +61,7 @@ class AppState extends ChangeNotifier {
 
   bool _initializing = true;
   bool _syncingLibrary = false;
+  bool _resolvingArtwork = false;
   bool _loadingDeals = false;
   bool _scanningDrops = false;
   bool _claimingNow = false;
@@ -48,7 +72,7 @@ class AppState extends ChangeNotifier {
   String _librarySearch = '';
   LibraryFilter _libraryFilter = LibraryFilter.all;
   LibrarySort _librarySort = LibrarySort.mostPlayed;
-  bool _capsuleGridMode = true;
+  bool _launcherGridMode = true;
 
   String _dealSearch = '';
   DealTierFilter _dealTier = DealTierFilter.deep75;
@@ -57,6 +81,7 @@ class AppState extends ChangeNotifier {
 
   String? _pendingOpenUrl;
   Timer? _foregroundTimer;
+  bool _networkEnabled = true;
 
   // Getters
   List<LibraryGame> get allLibraryGames => _library;
@@ -68,12 +93,15 @@ class AppState extends ChangeNotifier {
   LinkedAccount get steamAccount => _steamAccount;
   LinkedAccount get epicAccount => _epicAccount;
   SentinelSettings get settings => _settings;
+  Set<String> get linkedPortals => _linkedPortals;
 
   bool get initializing => _initializing;
   bool get syncingLibrary => _syncingLibrary;
+  bool get resolvingArtwork => _resolvingArtwork;
   bool get loadingDeals => _loadingDeals;
   bool get scanningDrops => _scanningDrops;
   bool get claimingNow => _claimingNow;
+  bool isClaimingDrop(String id) => _claimingDropIds.contains(id);
   bool get sentinelRunning => _sentinelRunning;
   bool get batteryOptimizedIgnored => _batteryOptimizedIgnored;
   bool get notificationsGranted => _notificationsGranted;
@@ -81,12 +109,20 @@ class AppState extends ChangeNotifier {
       (_steamCookies['steamLoginSecure']?.isNotEmpty ?? false) &&
       (_steamCookies['sessionid']?.isNotEmpty ?? false);
   bool get hasEpicSession =>
-      _epicAccount.isConnected || _epicCookies.isNotEmpty;
+      _epicAccount.isConnected ||
+      _epicCookies.isNotEmpty ||
+      _linkedPortals.contains('epic');
+  bool isPortalLinked(String portalId) {
+    if (portalId == 'steam') return _steamAccount.isConnected || hasSteamCookies;
+    if (portalId == 'epic') return hasEpicSession;
+    return _linkedPortals.contains(portalId);
+  }
 
   String get librarySearch => _librarySearch;
   LibraryFilter get libraryFilter => _libraryFilter;
   LibrarySort get librarySort => _librarySort;
-  bool get capsuleGridMode => _capsuleGridMode;
+  bool get capsuleGridMode => _launcherGridMode;
+  bool get isWindowsPc => PcLocalScanner.isWindowsDesktop;
 
   String get dealSearch => _dealSearch;
   DealTierFilter get dealTier => _dealTier;
@@ -96,6 +132,24 @@ class AppState extends ChangeNotifier {
 
   int get totalHoursPlayed =>
       (_library.fold<int>(0, (s, g) => s + g.playtimeMinutes) / 60).round();
+
+  int get installedPcCount => _library.where((g) => g.installedOnPc).length;
+
+  int get claimedGamesCount {
+    final ids = <String>{};
+    for (final l in _claimLogs) {
+      if (l.outcome == 'claimed') ids.add(l.title.toLowerCase().trim());
+    }
+    for (final g in _library) {
+      if (g.claimedViaSentinel) ids.add(g.title.toLowerCase().trim());
+    }
+    for (final d in _freeDrops) {
+      if (d.status == DropClaimStatus.claimed) {
+        ids.add(d.title.toLowerCase().trim());
+      }
+    }
+    return ids.length;
+  }
 
   int get activeClaimableCount => _freeDrops
       .where((d) =>
@@ -120,6 +174,9 @@ class AppState extends ChangeNotifier {
           game.store != StorePlatform.epic) {
         return false;
       }
+      if (_libraryFilter == LibraryFilter.installed && !game.installedOnPc) {
+        return false;
+      }
       if (_libraryFilter == LibraryFilter.autoClaimed &&
           !game.claimedViaSentinel) {
         return false;
@@ -135,6 +192,9 @@ class AppState extends ChangeNotifier {
     switch (_librarySort) {
       case LibrarySort.mostPlayed:
         list.sort((a, b) {
+          if (a.installedOnPc != b.installedOnPc) {
+            return a.installedOnPc ? -1 : 1;
+          }
           final cmp = b.playtimeMinutes.compareTo(a.playtimeMinutes);
           return cmp != 0
               ? cmp
@@ -142,7 +202,8 @@ class AppState extends ChangeNotifier {
         });
         break;
       case LibrarySort.alphabetical:
-        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        list.sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
         break;
       case LibrarySort.steamFirst:
         list.sort((a, b) {
@@ -171,19 +232,29 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> initialize({bool startBackgroundTasks = true}) async {
+    _networkEnabled = startBackgroundTasks;
     _library = await _storage.loadLibrary();
     _deals = await _storage.loadDeals();
     _watchlist = await _storage.loadWatchlist();
-    _freeDrops = await _storage.loadDrops();
+    _freeDrops = (await _storage.loadDrops())
+        .where((d) =>
+            ContentFilterService.isEligibleFreeGame(
+              title: d.title,
+              description: d.description,
+              blockPacksAndDlc: _settings.blockPacksAndDlc,
+              blockAiAndComicSlop: _settings.blockAiAndComicSlop,
+            ))
+        .toList();
     _steamAccount = await _storage.loadAccount(StorePlatform.steam);
     _epicAccount = await _storage.loadAccount(StorePlatform.epic);
     _steamCookies = await _storage.loadCookies(StorePlatform.steam);
     _epicCookies = await _storage.loadCookies(StorePlatform.epic);
     _claimLogs = await _storage.loadClaimLogs();
     _settings = await _storage.loadSettings();
+    _linkedPortals = await _storage.loadLinkedPortals();
+    _ignoredDropIds = await _storage.loadIgnoredDropIds();
 
     if (startBackgroundTasks) {
-      // Pull any claims or notifications created overnight by the native Android service
       final nativeLogs = await _bridge.pullNativeClaimLogs();
       if (nativeLogs.isNotEmpty) {
         final existingIds = _claimLogs.map((e) => e.id).toSet();
@@ -198,7 +269,6 @@ class AppState extends ChangeNotifier {
       _pendingOpenUrl = await _bridge.getPendingOpenUrl();
       await refreshPermissionStatuses();
 
-      // Request permissions & auto-start background sentinel automatically on first run
       final permsHandled = await _storage.hasHandledPermissions();
       if (!permsHandled) {
         await _storage.setHandledPermissions(true);
@@ -212,7 +282,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     if (startBackgroundTasks) {
-      // Kick off live network refreshes in parallel without blocking initial frame
+      unawaited(syncPcLocalGames());
+      unawaited(resolveMissingLibraryArtwork());
       unawaited(refreshDeals());
       unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
       _startForegroundHeartbeat();
@@ -225,8 +296,9 @@ class AppState extends ChangeNotifier {
 
   void _startForegroundHeartbeat() {
     _foregroundTimer?.cancel();
+    // Fast 5-minute foreground check so Steam/Epic freebies and ended promos stay fresh
     _foregroundTimer = Timer.periodic(
-      Duration(minutes: _settings.checkIntervalMinutes.clamp(15, 360)),
+      const Duration(minutes: 5),
       (_) async {
         if (_settings.sentinelEnabled) {
           await scanFreeDrops(runAutoClaimIfEnabled: true);
@@ -270,7 +342,8 @@ class AppState extends ChangeNotifier {
         intervalMinutes: _settings.checkIntervalMinutes,
         steamAutoClaim: _settings.steamAutoClaim,
         epicAutoClaim: _settings.epicAutoClaim,
-        notifyNewDrops: _settings.notifyOnNewFreeDrops,
+        notifyNewDrops:
+            _settings.notifyOnNewFreeDrops && !_settings.quietMode,
       );
       _sentinelRunning = started || !_bridge.isAndroid;
     } else {
@@ -315,7 +388,7 @@ class AppState extends ChangeNotifier {
   }
 
   void toggleCapsuleGridMode() {
-    _capsuleGridMode = !_capsuleGridMode;
+    _launcherGridMode = !_launcherGridMode;
     notifyListeners();
   }
 
@@ -339,8 +412,96 @@ class AppState extends ChangeNotifier {
   Future<void> sendTestNotification() async {
     await _bridge.showNotification(
       title: 'Aureon Sentinel Test',
-      body: 'Background alerts are working cleanly while your phone sleeps.',
+      body: 'Summary alerts active — zero spam.',
     );
+  }
+
+  Future<void> markPortalLinked(String portalId, bool linked) async {
+    if (linked) {
+      _linkedPortals.add(portalId);
+    } else {
+      _linkedPortals.remove(portalId);
+    }
+    await _storage.saveLinkedPortals(_linkedPortals);
+    notifyListeners();
+  }
+
+  /// Windows PC (.exe): scans locally downloaded Steam & Epic Games folders and merges them in!
+  Future<int> syncPcLocalGames() async {
+    if (!PcLocalScanner.isWindowsDesktop) return 0;
+    final localGames = await PcLocalScanner.scanLocalInstalledGames();
+    if (localGames.isEmpty) return 0;
+
+    final byId = {for (final g in _library) g.id: g};
+    int newAdded = 0;
+    for (final loc in localGames) {
+      final existing = byId[loc.id];
+      if (existing != null) {
+        byId[loc.id] = existing.copyWith(
+          installedOnPc: true,
+          launchUri: loc.launchUri,
+          subtitle: 'Installed on PC',
+        );
+      } else {
+        byId[loc.id] = loc;
+        newAdded++;
+      }
+    }
+    _library = byId.values.toList();
+    await _storage.saveLibrary(_library);
+    notifyListeners();
+    unawaited(resolveMissingLibraryArtwork());
+    return localGames.length + (newAdded > 0 ? 0 : 0);
+  }
+
+  /// Enriches missing or unhashed artwork for ALL Epic & Steam library games so no cover is blank.
+  Future<void> resolveMissingLibraryArtwork() async {
+    if (_resolvingArtwork || _library.isEmpty) return;
+    final targets = _library
+        .where((g) => g.imageUrl.isEmpty || g.fallbackUrls.isEmpty)
+        .take(50)
+        .toList();
+    if (targets.isEmpty) return;
+
+    _resolvingArtwork = true;
+    try {
+      bool changed = false;
+      final byId = {for (final g in _library) g.id: g};
+
+      const batch = 4;
+      for (var i = 0; i < targets.length; i += batch) {
+        final chunk = targets.sublist(
+          i,
+          (i + batch > targets.length) ? targets.length : i + batch,
+        );
+        final resolutions = await Future.wait(
+          chunk.map((g) => _artworkResolver.resolveForGame(g)),
+        );
+        for (var j = 0; j < chunk.length; j++) {
+          final res = resolutions[j];
+          if (res != null &&
+              (res.imageUrl.isNotEmpty || res.headerUrl.isNotEmpty)) {
+            final g = chunk[j];
+            byId[g.id] = g.copyWith(
+              imageUrl: res.imageUrl.isNotEmpty ? res.imageUrl : g.imageUrl,
+              headerUrl: res.headerUrl.isNotEmpty ? res.headerUrl : g.headerUrl,
+              fallbackUrls: res.fallbackUrls,
+            );
+            changed = true;
+          }
+        }
+        if (changed) {
+          _library = byId.values.toList();
+          notifyListeners();
+        }
+      }
+
+      if (changed) {
+        await _storage.saveLibrary(_library);
+      }
+    } finally {
+      _resolvingArtwork = false;
+    }
   }
 
   // --- Steam Connection & Sync ---
@@ -371,7 +532,6 @@ class AppState extends ChangeNotifier {
         if (avatar.isEmpty) avatar = summary.avatarUrl;
       }
 
-      // Merge WebView-extracted games with dynamicstore rgOwnedApps enrichment
       final mergedSteam = <String, LibraryGame>{};
       for (final g in extractedGames) {
         mergedSteam[g.id] = g;
@@ -381,12 +541,11 @@ class AppState extends ChangeNotifier {
           .where((id) => !mergedSteam.containsKey('steam_$id'))
           .toList();
       if (missingIds.isNotEmpty) {
-        final enriched = await _steam.enrichAppIds(missingIds, maxFetch: 35);
+        final enriched = await _steam.enrichAppIds(missingIds, maxFetch: 45);
         for (final g in enriched) {
           mergedSteam[g.id] = g;
         }
-        // Keep lightweight placeholders for any remaining IDs beyond 35 so library count & owned check is 100% accurate
-        for (final id in missingIds.skip(35)) {
+        for (final id in missingIds.skip(45)) {
           mergedSteam.putIfAbsent(
             'steam_$id',
             () => SteamService.buildSteamLibraryGame(
@@ -407,14 +566,18 @@ class AppState extends ChangeNotifier {
         avatarUrl: avatar,
         gameCount: _library.where((g) => g.store == StorePlatform.steam).length,
         lastSyncedAt: DateTime.now(),
-        authMethod: cookies.isNotEmpty ? 'Authenticated WebView' : 'Steam Profile',
+        authMethod:
+            cookies.isNotEmpty ? 'Authenticated WebView' : 'Steam Profile',
       );
       await _storage.saveAccount(_steamAccount);
+      _linkedPortals.add('steam');
+      await _storage.saveLinkedPortals(_linkedPortals);
       await _syncToNativeBridge();
     } finally {
       _syncingLibrary = false;
       notifyListeners();
     }
+    unawaited(resolveMissingLibraryArtwork());
     unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
   }
 
@@ -454,7 +617,10 @@ class AppState extends ChangeNotifier {
         steamApiKey: optionalApiKey?.trim(),
       );
       await _storage.saveAccount(_steamAccount);
+      _linkedPortals.add('steam');
+      await _storage.saveLinkedPortals(_linkedPortals);
       await _syncToNativeBridge();
+      unawaited(resolveMissingLibraryArtwork());
       return null;
     } catch (e) {
       return e.toString();
@@ -477,17 +643,12 @@ class AppState extends ChangeNotifier {
       _epicCookies = cookies;
       await _storage.saveCookies(StorePlatform.epic, cookies);
 
-      // Enrich Epic titles missing thumbnails by checking CheapShark title match
-      final enriched = <LibraryGame>[];
-      for (final g in extractedGames) {
-        if (g.imageUrl.isNotEmpty) {
-          enriched.add(g);
-        } else {
-          enriched.add(g);
-        }
-      }
+      // Filter out AI / comic slop and DLC packs if desired when cleaning Epic order history
+      final filteredEpic = extractedGames
+          .where((g) => !ContentFilterService.isPackOrDlc(title: g.title))
+          .toList();
 
-      _mergeStoreLibrary(StorePlatform.epic, enriched);
+      _mergeStoreLibrary(StorePlatform.epic, filteredEpic);
 
       _epicAccount = LinkedAccount(
         store: StorePlatform.epic,
@@ -501,11 +662,14 @@ class AppState extends ChangeNotifier {
         authMethod: 'Authenticated WebView',
       );
       await _storage.saveAccount(_epicAccount);
+      _linkedPortals.add('epic');
+      await _storage.saveLinkedPortals(_linkedPortals);
       await _syncToNativeBridge();
     } finally {
       _syncingLibrary = false;
       notifyListeners();
     }
+    unawaited(resolveMissingLibraryArtwork());
     unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
   }
 
@@ -515,22 +679,28 @@ class AppState extends ChangeNotifier {
       await _storage.saveCookies(StorePlatform.steam, {});
       _steamAccount = const LinkedAccount(store: StorePlatform.steam);
       await _storage.saveAccount(_steamAccount);
-      _library.removeWhere((g) => g.store == StorePlatform.steam);
+      _linkedPortals.remove('steam');
+      _library.removeWhere(
+          (g) => g.store == StorePlatform.steam && !g.installedOnPc);
     } else if (store == StorePlatform.epic) {
       _epicCookies = {};
       await _storage.saveCookies(StorePlatform.epic, {});
       _epicAccount = const LinkedAccount(store: StorePlatform.epic);
       await _storage.saveAccount(_epicAccount);
-      _library.removeWhere((g) => g.store == StorePlatform.epic);
+      _linkedPortals.remove('epic');
+      _library.removeWhere(
+          (g) => g.store == StorePlatform.epic && !g.installedOnPc);
     }
+    await _storage.saveLinkedPortals(_linkedPortals);
     await _storage.saveLibrary(_library);
     await _syncToNativeBridge();
     notifyListeners();
   }
 
   void _mergeStoreLibrary(StorePlatform store, List<LibraryGame> incoming) {
-    final existingAutoClaimed = _library
-        .where((g) => g.store == store && g.claimedViaSentinel)
+    final existingLocalOrClaimed = _library
+        .where((g) =>
+            g.store == store && (g.claimedViaSentinel || g.installedOnPc))
         .toList();
     _library.removeWhere((g) => g.store == store);
 
@@ -538,12 +708,23 @@ class AppState extends ChangeNotifier {
     for (final g in incoming) {
       byId[g.id] = g;
     }
-    for (final c in existingAutoClaimed) {
-      byId.putIfAbsent(c.id, () => c);
+    for (final c in existingLocalOrClaimed) {
+      final existing = byId[c.id];
+      if (existing != null) {
+        byId[c.id] = existing.copyWith(
+          claimedViaSentinel: existing.claimedViaSentinel || c.claimedViaSentinel,
+          installedOnPc: existing.installedOnPc || c.installedOnPc,
+          launchUri: c.launchUri ?? existing.launchUri,
+          imageUrl: existing.imageUrl.isNotEmpty ? existing.imageUrl : c.imageUrl,
+          headerUrl:
+              existing.headerUrl.isNotEmpty ? existing.headerUrl : c.headerUrl,
+        );
+      } else {
+        byId[c.id] = c;
+      }
     }
     _library.addAll(byId.values);
 
-    // Interleave Steam & Epic cleanly by sorting alphabetically/playtime
     _library.sort((a, b) {
       final ptCmp = b.playtimeMinutes.compareTo(a.playtimeMinutes);
       if (ptCmp != 0) return ptCmp;
@@ -621,16 +802,25 @@ class AppState extends ChangeNotifier {
 
   // --- Free Game Auto-Claim Extension Engine ---
   Future<void> scanFreeDrops({bool runAutoClaimIfEnabled = false}) async {
-    if (_scanningDrops) return;
+    if (!_networkEnabled || _scanningDrops) return;
     _scanningDrops = true;
     notifyListeners();
 
     try {
       final results = await Future.wait([
-        _epic.fetchEpicFreeGames(),
-        _steam.fetchSteamFreePromotions(),
+        _epic.fetchEpicFreeGames(
+          blockPacksAndDlc: _settings.blockPacksAndDlc,
+          blockAiAndComicSlop: _settings.blockAiAndComicSlop,
+        ),
+        _steam.fetchSteamFreePromotions(
+          blockPacksAndDlc: _settings.blockPacksAndDlc,
+          blockAiAndComicSlop: _settings.blockAiAndComicSlop,
+        ),
         if (_settings.watchGogGiveaways)
-          _dealsService.fetchGamerPowerFreeDrops()
+          _dealsService.fetchGamerPowerFreeDrops(
+            blockPacksAndDlc: _settings.blockPacksAndDlc,
+            blockAiAndComicSlop: _settings.blockAiAndComicSlop,
+          )
         else
           Future.value(<FreeDropItem>[]),
       ]);
@@ -639,12 +829,19 @@ class AppState extends ChangeNotifier {
       final steamDrops = results[1];
       final gpDrops = results[2];
 
+      final now = DateTime.now().toUtc();
       final previousById = {for (final d in _freeDrops) d.id: d};
       final combined = <FreeDropItem>[];
       final seenTitles = <String>{};
 
       void addAllDedup(List<FreeDropItem> items) {
         for (final item in items) {
+          if (_ignoredDropIds.contains(item.id)) continue;
+          // Immediately skip expired drops that are no longer free
+          if (item.endDate != null && now.isAfter(item.endDate!.toUtc())) {
+            continue;
+          }
+
           final normTitle = item.title.toLowerCase().trim();
           final dedupKey = '${item.store.name}:$normTitle';
           if (!seenTitles.add(dedupKey)) continue;
@@ -652,7 +849,6 @@ class AppState extends ChangeNotifier {
           final prev = previousById[item.id];
           var resolvedStatus = prev?.status ?? item.status;
 
-          // Check if already in user's mixed library
           final alreadyInLib = _library.any(
             (g) =>
                 g.store == item.store &&
@@ -679,6 +875,7 @@ class AppState extends ChangeNotifier {
       addAllDedup(steamDrops);
       addAllDedup(gpDrops);
 
+      // Notice: any previously cached drop NOT returned by live feeds (i.e. no longer free!) is dropped immediately!
       _freeDrops = combined;
       _settings = _settings.copyWith(lastBackgroundScanAt: DateTime.now());
       await _storage.saveDrops(_freeDrops);
@@ -694,6 +891,14 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> ignoreDrop(String dropId) async {
+    _ignoredDropIds.add(dropId);
+    _freeDrops.removeWhere((d) => d.id == dropId);
+    await _storage.saveIgnoredDropIds(_ignoredDropIds);
+    await _storage.saveDrops(_freeDrops);
+    notifyListeners();
+  }
+
   void toggleDropSelection(String dropId) {
     _freeDrops = _freeDrops
         .map((d) => d.id == dropId
@@ -704,16 +909,96 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Immediate single-drop claim (never blocked by batch `_claimingNow`).
+  Future<SingleDropClaimOutcome> claimSingleDrop(FreeDropItem drop) async {
+    if (_claimingDropIds.contains(drop.id)) {
+      return const SingleDropClaimOutcome(
+        message: 'Claiming this title...',
+      );
+    }
+    _claimingDropIds.add(drop.id);
+    notifyListeners();
+
+    try {
+      if (drop.store == StorePlatform.steam &&
+          hasSteamCookies &&
+          drop.steamAppId != null) {
+        final outcome = await _steam.claimFreeLicense(
+          appId: drop.steamAppId!,
+          subId: drop.steamSubId,
+          cookies: _steamCookies,
+        );
+        if (outcome.claimed) {
+          final claimedDrop = drop.copyWith(
+            status: DropClaimStatus.claimed,
+            statusNote: outcome.message,
+            claimedAt: DateTime.now(),
+          );
+          _replaceDrop(claimedDrop);
+          _recordClaimedToLibrary(claimedDrop);
+          await _appendLog(
+            ClaimLogEntry(
+              id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
+              title: drop.title,
+              store: StorePlatform.steam,
+              timestamp: DateTime.now(),
+              outcome: 'claimed',
+              message: outcome.message,
+              worthUsd: drop.worthUsd,
+              url: drop.claimUrl,
+            ),
+          );
+          await _storage.saveDrops(_freeDrops);
+          await _syncToNativeBridge();
+          return SingleDropClaimOutcome(
+            claimed: true,
+            message: outcome.message,
+          );
+        } else if (outcome.alreadyOwned) {
+          _replaceDrop(drop.copyWith(
+            status: DropClaimStatus.alreadyOwned,
+            statusNote: outcome.message,
+          ));
+          await _storage.saveDrops(_freeDrops);
+          return SingleDropClaimOutcome(
+            alreadyOwned: true,
+            message: outcome.message,
+          );
+        }
+      }
+
+      // Open guided WebView directly so user can complete/confirm in-app using their signed-in portal session
+      return const SingleDropClaimOutcome(
+        openWebView: true,
+        message: 'Opening store claim page...',
+      );
+    } finally {
+      _claimingDropIds.remove(drop.id);
+      notifyListeners();
+    }
+  }
+
+  void _replaceDrop(FreeDropItem updated) {
+    _freeDrops =
+        _freeDrops.map((d) => d.id == updated.id ? updated : d).toList();
+  }
+
   Future<({int claimedCount, int needsVerifyCount, String summary})>
       runAutoClaimPass({bool silentIfNothingNew = false}) async {
     if (_claimingNow) {
-      return (claimedCount: 0, needsVerifyCount: 0, summary: 'Already claiming');
+      return (
+        claimedCount: 0,
+        needsVerifyCount: 0,
+        summary: '',
+      );
     }
     _claimingNow = true;
     notifyListeners();
 
     int claimedCount = 0;
     int needsVerifyCount = 0;
+    final newlyClaimedTitles = <String>[];
+    final newlyReadyEpicTitles = <String>[];
     final updated = <FreeDropItem>[];
 
     try {
@@ -737,6 +1022,7 @@ class AppState extends ChangeNotifier {
             );
             if (outcome.claimed) {
               claimedCount++;
+              newlyClaimedTitles.add(drop.title);
               final claimedDrop = drop.copyWith(
                 status: DropClaimStatus.claimed,
                 statusNote: outcome.message,
@@ -756,13 +1042,6 @@ class AppState extends ChangeNotifier {
                   url: drop.claimUrl,
                 ),
               );
-              if (_settings.notifyOnNewFreeDrops) {
-                await _bridge.showNotification(
-                  title: 'Auto-Claimed on Steam',
-                  body: '${drop.title} (${drop.worthText}) added to your library!',
-                  url: drop.claimUrl,
-                );
-              }
             } else if (outcome.alreadyOwned) {
               updated.add(drop.copyWith(
                 status: DropClaimStatus.alreadyOwned,
@@ -779,40 +1058,21 @@ class AppState extends ChangeNotifier {
             needsVerifyCount++;
             updated.add(drop.copyWith(
               status: DropClaimStatus.needsVerify,
-              statusNote: 'Sign in to Steam to auto-claim free licenses.',
+              statusNote: 'Sign in to Steam to auto-claim free games.',
             ));
           }
         } else if (drop.store == StorePlatform.epic && _settings.epicAutoClaim) {
-          // Epic Store checkout may require interactive checkout / user verification; never bypass bot checks
           needsVerifyCount++;
-          final note = _epicAccount.isConnected
-              ? 'Epic signed in — tap to confirm 1-click free order in Vault browser.'
-              : 'Sign in to Epic Games for 1-tap free game claiming.';
-          final flagged = drop.copyWith(
+          final note = hasEpicSession
+              ? 'Epic signed in — tap to confirm free order.'
+              : 'Sign in to Epic Games to claim.';
+          updated.add(drop.copyWith(
             status: DropClaimStatus.needsVerify,
             statusNote: note,
-          );
-          updated.add(flagged);
-
-          if (_settings.notifyOnNewFreeDrops &&
-              drop.status != DropClaimStatus.needsVerify) {
-            await _appendLog(
-              ClaimLogEntry(
-                id: 'epic_q_${drop.id}',
-                title: drop.title,
-                store: StorePlatform.epic,
-                timestamp: DateTime.now(),
-                outcome: 'needs_verify',
-                message: note,
-                worthUsd: drop.worthUsd,
-                url: drop.claimUrl,
-              ),
-            );
-            await _bridge.showNotification(
-              title: 'Free Epic Drop Ready: ${drop.title}',
-              body: '${drop.worthText} free now — tap to finish 1-click claim.',
-              url: drop.claimUrl,
-            );
+          ));
+          if (!_notifiedDropIds.contains(drop.id)) {
+            _notifiedDropIds.add(drop.id);
+            newlyReadyEpicTitles.add(drop.title);
           }
         } else {
           updated.add(drop);
@@ -822,18 +1082,35 @@ class AppState extends ChangeNotifier {
       _freeDrops = updated;
       await _storage.saveDrops(_freeDrops);
       await _syncToNativeBridge();
+
+      // At most ONE single coalesced summary notification — never spam!
+      if (_settings.notifyOnNewFreeDrops &&
+          !_settings.quietMode &&
+          (newlyClaimedTitles.isNotEmpty || newlyReadyEpicTitles.isNotEmpty)) {
+        final parts = <String>[];
+        if (newlyClaimedTitles.isNotEmpty) {
+          parts.add('Auto-claimed: ${newlyClaimedTitles.join(', ')}');
+        }
+        if (newlyReadyEpicTitles.isNotEmpty) {
+          parts.add('Free on Epic: ${newlyReadyEpicTitles.join(', ')}');
+        }
+        await _bridge.showNotification(
+          title: 'Aureon Vault • Free Games Update',
+          body: parts.join(' · '),
+        );
+      }
     } finally {
       _claimingNow = false;
       notifyListeners();
     }
 
     final summary = claimedCount > 0
-        ? 'Claimed $claimedCount free game(s)! ${needsVerifyCount > 0 ? "$needsVerifyCount ready for 1-tap check." : ""}'
+        ? 'Auto-claimed $claimedCount game(s)! ${needsVerifyCount > 0 ? "$needsVerifyCount ready to confirm." : ""}'
         : (needsVerifyCount > 0
-            ? '$needsVerifyCount drop(s) queued — tap to confirm or link store.'
+            ? '$needsVerifyCount drop(s) ready — tap Claim / Confirm.'
             : (silentIfNothingNew
                 ? ''
-                : 'Vault up to date — no new unclaimed drops right now.'));
+                : 'Vault up to date — no new unclaimed games right now.'));
     return (
       claimedCount: claimedCount,
       needsVerifyCount: needsVerifyCount,
@@ -846,7 +1123,7 @@ class AppState extends ChangeNotifier {
         .map((d) => d.id == drop.id
             ? d.copyWith(
                 status: DropClaimStatus.claimed,
-                statusNote: 'Claimed via Epic Storefront',
+                statusNote: 'Claimed into ${drop.store.label}',
                 claimedAt: DateTime.now(),
               )
             : d)
@@ -887,7 +1164,8 @@ class AppState extends ChangeNotifier {
         epicNamespace: drop.epicNamespace,
         epicCatalogId: drop.epicOfferId,
         imageUrl: drop.imageUrl,
-        headerUrl: drop.wideImageUrl.isNotEmpty ? drop.wideImageUrl : drop.imageUrl,
+        headerUrl:
+            drop.wideImageUrl.isNotEmpty ? drop.wideImageUrl : drop.imageUrl,
         subtitle: 'Auto-Claimed Free',
         genres: [drop.store.label, 'Free Claim'],
         storeUrl: drop.claimUrl,
@@ -896,6 +1174,7 @@ class AppState extends ChangeNotifier {
       ),
     );
     unawaited(_storage.saveLibrary(_library));
+    unawaited(resolveMissingLibraryArtwork());
   }
 
   Future<void> _appendLog(ClaimLogEntry entry) async {
@@ -904,11 +1183,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> updateSettings(SentinelSettings next) async {
+    final filterChanged = next.blockPacksAndDlc != _settings.blockPacksAndDlc ||
+        next.blockAiAndComicSlop != _settings.blockAiAndComicSlop;
     _settings = next;
     await _storage.saveSettings(next);
     _startForegroundHeartbeat();
     await ensureSentinelStarted();
     notifyListeners();
+    if (filterChanged) {
+      unawaited(scanFreeDrops(runAutoClaimIfEnabled: false));
+    }
   }
 
   @override

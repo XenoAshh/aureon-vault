@@ -14,6 +14,7 @@ import '../widgets/glossy_ui.dart';
 enum WebViewFlowMode {
   steamLogin,
   epicLogin,
+  portalLogin,
   guidedClaim,
 }
 
@@ -21,12 +22,14 @@ class AccountWebViewScreen extends StatefulWidget {
   final WebViewFlowMode mode;
   final AppState appState;
   final FreeDropItem? dropToClaim;
+  final ClaimPortalSite? portalSite;
 
   const AccountWebViewScreen({
     super.key,
     required this.mode,
     required this.appState,
     this.dropToClaim,
+    this.portalSite,
   });
 
   @override
@@ -53,6 +56,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         return 'https://store.steampowered.com/login/';
       case WebViewFlowMode.epicLogin:
         return 'https://www.epicgames.com/id/login?lang=en-US&redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Faccount%2Fpersonal';
+      case WebViewFlowMode.portalLogin:
+        return widget.portalSite?.loginUrl ?? 'https://www.gog.com/en/account';
       case WebViewFlowMode.guidedClaim:
         return widget.dropToClaim?.claimUrl ??
             'https://store.epicgames.com/en-US/free-games';
@@ -65,6 +70,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         return 'Steam Sign-In';
       case WebViewFlowMode.epicLogin:
         return 'Epic Games Sign-In';
+      case WebViewFlowMode.portalLogin:
+        return widget.portalSite?.name ?? 'Website Sign-In';
       case WebViewFlowMode.guidedClaim:
         return widget.dropToClaim?.title ?? 'Claim Drop';
     }
@@ -117,7 +124,10 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       if (url.contains('/account')) return 'Authenticated — extracting library...';
       return 'Epic portal ready';
     }
-    return 'Complete free order below, then tap Claimed';
+    if (widget.mode == WebViewFlowMode.portalLogin) {
+      return 'Sign in or create account, then tap Save Session';
+    }
+    return 'Tap Get / Add to Account below, then Mark Claimed';
   }
 
   Future<void> _handlePageFinished(String url) async {
@@ -135,7 +145,6 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           await _extractSteamLibraryAndFinish();
         } else if (url.contains('store.steampowered.com') &&
             !url.contains('/login')) {
-          // Visit Steam Community games page next so both domains & game list hydrate cleanly
           setState(() => _statusLabel = 'Syncing owned Steam games...');
           await _controller?.loadRequest(
             Uri.parse('https://steamcommunity.com/my/games/?tab=all'),
@@ -146,6 +155,15 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       if (url.contains('epicgames.com/account') && !url.contains('/id/login')) {
         await Future.delayed(const Duration(milliseconds: 900));
         await _extractEpicLibraryAndFinish();
+      }
+    } else if (widget.mode == WebViewFlowMode.portalLogin &&
+        widget.portalSite != null) {
+      final cookies =
+          await _bridge.getWebViewCookies(widget.portalSite!.domainCheck);
+      if (cookies.isNotEmpty &&
+          !url.contains('/login') &&
+          !url.contains('/signin')) {
+        await widget.appState.markPortalLinked(widget.portalSite!.id, true);
       }
     }
   }
@@ -164,7 +182,6 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           await _bridge.getWebViewCookies('https://steamcommunity.com');
       final mergedCookies = {...commCookies, ...storeCookies};
 
-      // Extract profile name + rendered games from Steam Community Games DOM / JSON
       final jsResult = await _controller!.runJavaScriptReturningResult('''
         (function() {
           try {
@@ -206,7 +223,6 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
               ))
           .toList();
 
-      // Also fetch dynamicstore/userdata via store.steampowered.com inside WebView or HTTP
       final ownedAppIds = <String>[];
       try {
         await _controller!.loadRequest(
@@ -269,26 +285,36 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           await _bridge.getWebViewCookies('https://store.epicgames.com');
       final mergedCookies = {...epicCookies, ...storeCookies};
 
-      final jsResult = await _controller!.runJavaScriptReturningResult('''
-        (async function() {
+      final syncJs = await _controller!.runJavaScriptReturningResult('''
+        (function() {
           try {
-            var account = {};
+            var accName = '';
+            var accId = '';
             try {
-              var accRes = await fetch('/account/v2/ajaxGetAccountInfo', { credentials: 'include' });
-              if (accRes.ok) account = await accRes.json();
+              var x1 = new XMLHttpRequest();
+              x1.open('GET', 'https://www.epicgames.com/account/v2/ajaxGetAccountInfo', false);
+              x1.withCredentials = true;
+              x1.send(null);
+              if (x1.status === 200) {
+                var a = JSON.parse(x1.responseText);
+                accName = a.displayName || a.name || '';
+                accId = a.accountId || a.id || '';
+              }
             } catch (_) {}
 
             var items = [];
             for (var page = 0; page < 4; page++) {
               try {
-                var ordRes = await fetch('/account/v2/payment/ajaxGetOrderHistory?page=' + page + '&count=50&locale=en-US', { credentials: 'include' });
-                if (!ordRes.ok) break;
-                var ordJson = await ordRes.json();
-                var orders = ordJson.orders || [];
+                var x2 = new XMLHttpRequest();
+                x2.open('GET', 'https://www.epicgames.com/account/v2/payment/ajaxGetOrderHistory?page=' + page + '&count=50&locale=en-US', false);
+                x2.withCredentials = true;
+                x2.send(null);
+                if (x2.status !== 200) break;
+                var d = JSON.parse(x2.responseText);
+                var orders = d.orders || [];
                 if (!orders.length) break;
                 for (var i = 0; i < orders.length; i++) {
-                  var order = orders[i];
-                  var oItems = order.items || [];
+                  var oItems = orders[i].items || [];
                   for (var j = 0; j < oItems.length; j++) {
                     var it = oItems[j];
                     items.push({
@@ -302,77 +328,15 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                 if (orders.length < 50) break;
               } catch (_) { break; }
             }
-
-            return JSON.stringify({
-              displayName: account.displayName || account.name || '',
-              accountId: account.accountId || account.id || '',
-              items: items
-            });
+            return JSON.stringify({ displayName: accName, accountId: accId, items: items });
           } catch (e) {
             return JSON.stringify({ error: e.toString(), items: [] });
           }
         })();
       ''');
 
-      // Note: runJavaScriptReturningResult handles promises as null on older Android WebViews unless awaited via callback; fallback to sync fetch or DOM if empty
-      var parsed = _decodeJsJson(jsResult.toString());
-      var rawItems = (parsed['items'] as List<dynamic>?) ?? [];
-
-      if (rawItems.isEmpty) {
-        // Fallback: synchronous XHR inside WebView so Android WebView always resolves the JSON string immediately!
-        final syncJs = await _controller!.runJavaScriptReturningResult('''
-          (function() {
-            try {
-              var accName = '';
-              var accId = '';
-              try {
-                var x1 = new XMLHttpRequest();
-                x1.open('GET', 'https://www.epicgames.com/account/v2/ajaxGetAccountInfo', false);
-                x1.withCredentials = true;
-                x1.send(null);
-                if (x1.status === 200) {
-                  var a = JSON.parse(x1.responseText);
-                  accName = a.displayName || a.name || '';
-                  accId = a.accountId || a.id || '';
-                }
-              } catch (_) {}
-
-              var items = [];
-              for (var page = 0; page < 4; page++) {
-                try {
-                  var x2 = new XMLHttpRequest();
-                  x2.open('GET', 'https://www.epicgames.com/account/v2/payment/ajaxGetOrderHistory?page=' + page + '&count=50&locale=en-US', false);
-                  x2.withCredentials = true;
-                  x2.send(null);
-                  if (x2.status !== 200) break;
-                  var d = JSON.parse(x2.responseText);
-                  var orders = d.orders || [];
-                  if (!orders.length) break;
-                  for (var i = 0; i < orders.length; i++) {
-                    var oItems = orders[i].items || [];
-                    for (var j = 0; j < oItems.length; j++) {
-                      var it = oItems[j];
-                      items.push({
-                        title: it.description || '',
-                        namespace: it.namespace || '',
-                        offerId: it.offerId || '',
-                        id: it.offerId || it.description || ''
-                      });
-                    }
-                  }
-                  if (orders.length < 50) break;
-                } catch (_) { break; }
-              }
-              return JSON.stringify({ displayName: accName, accountId: accId, items: items });
-            } catch (e) {
-              return JSON.stringify({ error: e.toString(), items: [] });
-            }
-          })();
-        ''');
-        parsed = _decodeJsJson(syncJs.toString());
-        rawItems = (parsed['items'] as List<dynamic>?) ?? [];
-      }
-
+      final parsed = _decodeJsJson(syncJs.toString());
+      final rawItems = (parsed['items'] as List<dynamic>?) ?? [];
       final extractedGames = EpicService.parseEpicLibraryPayload(rawItems);
 
       await widget.appState.completeEpicWebViewAuth(
@@ -397,7 +361,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       if (mounted) {
         setState(() {
           _extracting = false;
-          _statusLabel = 'Tap Sync Epic Library once signed in ($e)';
+          _statusLabel = 'Tap Sync Now once signed in ($e)';
         });
       }
     }
@@ -472,7 +436,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                       ),
                     ),
                     if (_supportsWebView &&
-                        widget.mode != WebViewFlowMode.guidedClaim)
+                        (widget.mode == WebViewFlowMode.steamLogin ||
+                            widget.mode == WebViewFlowMode.epicLogin))
                       GlossyFilterPill(
                         label: _extracting ? 'Syncing...' : 'Sync Now',
                         selected: true,
@@ -482,6 +447,28 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                             _extractSteamLibraryAndFinish();
                           } else {
                             _extractEpicLibraryAndFinish();
+                          }
+                        },
+                      ),
+                    if (widget.mode == WebViewFlowMode.portalLogin &&
+                        widget.portalSite != null)
+                      GlossyFilterPill(
+                        label: 'Save Session',
+                        selected: true,
+                        onTap: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final nav = Navigator.of(context);
+                          await widget.appState
+                              .markPortalLinked(widget.portalSite!.id, true);
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '${widget.portalSite!.name} account session saved!',
+                                ),
+                              ),
+                            );
+                            nav.pop(true);
                           }
                         },
                       ),
@@ -518,6 +505,18 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                     : _DesktopWebFallback(
                         url: _initialUrl,
                         mode: widget.mode,
+                        onMarkDone: () async {
+                          if (widget.mode == WebViewFlowMode.portalLogin &&
+                              widget.portalSite != null) {
+                            await widget.appState
+                                .markPortalLinked(widget.portalSite!.id, true);
+                          } else if (widget.mode == WebViewFlowMode.guidedClaim &&
+                              widget.dropToClaim != null) {
+                            await widget.appState
+                                .markEpicDropManuallyClaimed(widget.dropToClaim!);
+                          }
+                          if (context.mounted) Navigator.of(context).pop(true);
+                        },
                       ),
               ),
               if (_currentUrl.isNotEmpty)
@@ -548,8 +547,13 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
 class _DesktopWebFallback extends StatelessWidget {
   final String url;
   final WebViewFlowMode mode;
+  final VoidCallback onMarkDone;
 
-  const _DesktopWebFallback({required this.url, required this.mode});
+  const _DesktopWebFallback({
+    required this.url,
+    required this.mode,
+    required this.onMarkDone,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -566,7 +570,7 @@ class _DesktopWebFallback extends StatelessWidget {
                   size: 40, color: AureonColors.champagne),
               const SizedBox(height: 16),
               const Text(
-                'Desktop Browser Portal',
+                'PC Browser Portal',
                 style: TextStyle(
                   fontFamily: 'Outfit',
                   fontSize: 22,
@@ -575,16 +579,28 @@ class _DesktopWebFallback extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               const Text(
-                'On Windows PC, open the store sign-in or claim portal in your system browser, or link your SteamID/API key directly in Accounts.',
+                'Open the website in your PC browser to sign in or claim the free game, then tap Save.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AureonColors.warmGrey, fontSize: 13),
               ),
               const SizedBox(height: 20),
-              GlossyFilterPill(
-                label: 'Open Portal in Browser',
-                selected: true,
-                onTap: () => launchUrl(Uri.parse(url),
-                    mode: LaunchMode.externalApplication),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  GlossyFilterPill(
+                    label: 'Open in Browser',
+                    selected: true,
+                    onTap: () => launchUrl(Uri.parse(url),
+                        mode: LaunchMode.externalApplication),
+                  ),
+                  GlossyFilterPill(
+                    label: 'Done / Save',
+                    selected: false,
+                    onTap: onMarkDone,
+                  ),
+                ],
               ),
             ],
           ),

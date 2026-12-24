@@ -67,15 +67,15 @@ jobs:
           merge-multiple: true
       - name: List staged release assets
         run: ls -lh release-assets/
-      - name: Create or update GitHub Release v1.0.0
+      - name: Create or update GitHub Release v1.1.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.0.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.0.0 release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view v1.1.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.1.0 release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create v1.0.0 release-assets/* \
+            gh release create v1.1.0 release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Aureon Vault v1.0.0" \
-              --notes "Luxury glossy Steam & Epic Games Vault, 35+ Store Deep Discounts Scanner, and 24/7 Background Auto-Claim Sentinel. Download **AureonVault-arm64.apk** for modern Android phones, **AureonVault-universal.apk** for all Android devices, or **AureonVault-Windows-x64.zip** for PC."
+              --title "Aureon Vault v1.1.0" \
+              --notes "Yellow-black faceted crystal icon, true Launcher box-art grid (with Windows PC local Steam & Epic installed game sync + direct Play), strict no-packs/no-AI filters, multi-website Claim Portals, zero notification spam, and fixed 1-Tap Confirm. Download **AureonVault-arm64.apk** for modern Android phones, **AureonVault-universal.apk** for all Android devices, or **AureonVault-Windows-x64.zip** (aureon_vault.exe) for PC."
           fi

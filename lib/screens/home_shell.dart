@@ -17,8 +17,27 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !widget.appState.initializing) {
+      widget.appState.scanFreeDrops(runAutoClaimIfEnabled: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +91,7 @@ class _HomeShellState extends State<HomeShell> {
         final pages = [
           LibraryScreen(
             appState: widget.appState,
-            onOpenVault: () => setState(() => _tabIndex = 2),
+            onOpenVault: () => _selectTab(2),
           ),
           DealsScreen(appState: widget.appState),
           VaultAutoClaimScreen(appState: widget.appState),
@@ -96,7 +115,7 @@ class _HomeShellState extends State<HomeShell> {
                         sentinelActive: widget.appState.sentinelRunning,
                         onMenuTap: () =>
                             AccountsHubSheet.show(context, widget.appState),
-                        onVaultTap: () => setState(() => _tabIndex = 2),
+                        onVaultTap: () => _selectTab(2),
                       ),
                       Expanded(
                         child: RepaintBoundary(
@@ -180,6 +199,9 @@ class _HomeShellState extends State<HomeShell> {
   void _selectTab(int idx) {
     HapticFeedback.selectionClick();
     setState(() => _tabIndex = idx);
+    if (idx == 2) {
+      widget.appState.scanFreeDrops(runAutoClaimIfEnabled: true);
+    }
   }
 }
 

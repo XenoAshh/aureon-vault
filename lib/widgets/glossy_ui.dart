@@ -1123,40 +1123,53 @@ class GlossyFeatureTile extends StatelessWidget {
   }
 }
 
-/// Cached network game art with dark luxury fallback placeholder.
+/// Cached network game art with automatic cascading fallback URLs before dark luxury monogram fallback.
 class AureonArtwork extends StatelessWidget {
   final String url;
+  final List<String> fallbackUrls;
   final BoxFit fit;
   final double? width;
   final double? height;
+  final String? fallbackLabel;
 
   const AureonArtwork({
     super.key,
     required this.url,
+    this.fallbackUrls = const [],
     this.fit = BoxFit.cover,
     this.width,
     this.height,
+    this.fallbackLabel,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (url.isEmpty) {
+    final candidates = <String>[
+      if (url.isNotEmpty) url,
+      ...fallbackUrls.where((u) => u.isNotEmpty && u != url),
+    ];
+    if (candidates.isEmpty) {
       return _fallback();
     }
-    return CachedNetworkImage(
-      imageUrl: url,
+    return _CascadingNetworkArt(
+      urls: candidates,
+      index: 0,
+      fit: fit,
       width: width,
       height: height,
-      fit: fit,
-      httpHeaders: const {
-        'User-Agent': 'AureonVault/1.0 (flutter-mobile-client)',
-      },
-      placeholder: (context, url) => _fallback(loading: true),
-      errorWidget: (context, url, error) => _fallback(),
+      fallback: _fallback(),
+      placeholder: _fallback(loading: true),
     );
   }
 
   Widget _fallback({bool loading = false}) {
+    final initials = (fallbackLabel ?? '')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .take(2)
+        .map((w) => w[0].toUpperCase())
+        .join();
     return Container(
       width: width,
       height: height,
@@ -1165,16 +1178,301 @@ class AureonArtwork extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFF262320),
+            Color(0xFF282420),
             Color(0xFF141210),
           ],
         ),
       ),
       child: Center(
-        child: Icon(
-          loading ? Icons.auto_awesome_outlined : Icons.sports_esports_outlined,
-          color: AureonColors.champagne.withValues(alpha: 0.45),
-          size: 28,
+        child: (!loading && initials.isNotEmpty)
+            ? Text(
+                initials,
+                style: TextStyle(
+                  fontFamily: 'Outfit',
+                  fontSize: 22,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 1.5,
+                  color: AureonColors.champagne.withValues(alpha: 0.7),
+                ),
+              )
+            : Icon(
+                loading
+                    ? Icons.auto_awesome_outlined
+                    : Icons.sports_esports_outlined,
+                color: AureonColors.champagne.withValues(alpha: 0.45),
+                size: 26,
+              ),
+      ),
+    );
+  }
+}
+
+class _CascadingNetworkArt extends StatelessWidget {
+  final List<String> urls;
+  final int index;
+  final BoxFit fit;
+  final double? width;
+  final double? height;
+  final Widget fallback;
+  final Widget placeholder;
+
+  const _CascadingNetworkArt({
+    required this.urls,
+    required this.index,
+    required this.fit,
+    required this.width,
+    required this.height,
+    required this.fallback,
+    required this.placeholder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (index >= urls.length) return fallback;
+    return CachedNetworkImage(
+      imageUrl: urls[index],
+      width: width,
+      height: height,
+      fit: fit,
+      httpHeaders: const {
+        'User-Agent': 'AureonVault/1.0 (flutter-mobile-client)',
+      },
+      placeholder: (_, _) => placeholder,
+      errorWidget: (_, _, _) {
+        if (index + 1 < urls.length) {
+          return _CascadingNetworkArt(
+            urls: urls,
+            index: index + 1,
+            fit: fit,
+            width: width,
+            height: height,
+            fallback: fallback,
+            placeholder: placeholder,
+          );
+        }
+        return fallback;
+      },
+    );
+  }
+}
+
+/// True launcher portrait cover card inspired by Screenshot 3, tuned in glossy obsidian & amber-gold.
+class LauncherCoverCard extends StatelessWidget {
+  final String title;
+  final String imageUrl;
+  final List<String> fallbackUrls;
+  final String storeTag;
+  final Color storeColor;
+  final bool isInstalled;
+  final bool claimedViaSentinel;
+  final String playtimeLabel;
+  final VoidCallback onTap;
+  final VoidCallback? onLaunchTap;
+
+  const LauncherCoverCard({
+    super.key,
+    required this.title,
+    required this.imageUrl,
+    this.fallbackUrls = const [],
+    required this.storeTag,
+    required this.storeColor,
+    this.isInstalled = false,
+    this.claimedViaSentinel = false,
+    this.playtimeLabel = '',
+    required this.onTap,
+    this.onLaunchTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          color: AureonColors.obsidianElevated,
+          border: Border.all(
+            color: isInstalled
+                ? AureonColors.champagne.withValues(alpha: 0.65)
+                : AureonColors.borderSubtle,
+            width: isInstalled ? 1.1 : 0.8,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 14,
+              offset: Offset(0, 7),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(13.5),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              AureonArtwork(
+                url: imageUrl,
+                fallbackUrls: fallbackUrls,
+                fit: BoxFit.cover,
+                fallbackLabel: title,
+              ),
+              // Subtle dark bottom gradient so cover title & status pop cleanly
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.25),
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.86),
+                    ],
+                    stops: const [0.0, 0.48, 1.0],
+                  ),
+                ),
+              ),
+              // Top-left circular store badge (Steam / Epic)
+              Positioned(
+                top: 7,
+                left: 7,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6.5, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC0C0B0A),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: storeColor.withValues(alpha: 0.5),
+                      width: 0.7,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        storeTag == 'STEAM'
+                            ? Icons.videogame_asset_rounded
+                            : Icons.bolt_rounded,
+                        size: 10.5,
+                        color: storeColor,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        storeTag,
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
+                          color: storeColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (claimedViaSentinel || isInstalled)
+                Positioned(
+                  top: 7,
+                  right: 7,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xCC0C0B0A),
+                      border: Border.all(
+                        color: isInstalled
+                            ? AureonColors.emeraldClaim
+                            : AureonColors.champagne,
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Icon(
+                      isInstalled
+                          ? Icons.download_done_rounded
+                          : Icons.auto_awesome_rounded,
+                      size: 12,
+                      color: isInstalled
+                          ? AureonColors.emeraldClaim
+                          : AureonColors.champagne,
+                    ),
+                  ),
+                ),
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 8,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        height: 1.15,
+                        color: AureonColors.ivoryText,
+                      ),
+                    ),
+                    if (isInstalled && onLaunchTap != null) ...[
+                      const SizedBox(height: 5),
+                      GestureDetector(
+                        onTap: onLaunchTap,
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
+                            gradient: const LinearGradient(
+                              colors: [
+                                AureonColors.champagneLight,
+                                AureonColors.champagne,
+                              ],
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.play_arrow_rounded,
+                                  size: 14, color: AureonColors.obsidianDeep),
+                              SizedBox(width: 2),
+                              Text(
+                                'Play',
+                                style: TextStyle(
+                                  fontFamily: 'Outfit',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AureonColors.obsidianDeep,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ] else if (playtimeLabel.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        playtimeLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AureonColors.champagne,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

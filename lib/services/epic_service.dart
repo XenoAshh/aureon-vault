@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/game_models.dart';
+import 'content_filter_service.dart';
 
 class EpicService {
   static const _userAgent = 'AureonVault/1.0 (flutter-mobile-client)';
@@ -9,20 +10,24 @@ class EpicService {
   EpicService({http.Client? client}) : _client = client ?? http.Client();
 
   /// Fetches live currently-free & upcoming free games from Epic Games official storefront API.
-  Future<List<FreeDropItem>> fetchEpicFreeGames() async {
+  Future<List<FreeDropItem>> fetchEpicFreeGames({
+    bool blockPacksAndDlc = true,
+    bool blockAiAndComicSlop = true,
+  }) async {
     final uri = Uri.parse(
       'https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions'
       '?locale=en-US&country=US&allowCountries=US',
     );
-    final resp = await _client
-        .get(uri, headers: {'User-Agent': _userAgent})
-        .timeout(const Duration(seconds: 15));
+    try {
+      final resp = await _client
+          .get(uri, headers: {'User-Agent': _userAgent})
+          .timeout(const Duration(seconds: 15));
 
-    if (resp.statusCode != 200) {
-      throw Exception('Epic Promotions returned HTTP ${resp.statusCode}');
-    }
+      if (resp.statusCode != 200) {
+        return [];
+      }
 
-    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
     final elements = ((decoded['data']?['Catalog']?['searchStore']
             ?['elements']) as List<dynamic>?) ??
         [];
@@ -33,6 +38,25 @@ class EpicService {
     for (final raw in elements.whereType<Map<String, dynamic>>()) {
       final title = raw['title']?.toString() ?? '';
       if (title.isEmpty) continue;
+
+      final description = raw['description']?.toString() ?? '';
+      final categories = (raw['categories'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map((c) => c['path']?.toString() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final offerType = raw['offerType']?.toString() ?? '';
+
+      if (offerType == 'DLC' || offerType == 'ADD_ON') continue;
+      if (!ContentFilterService.isEligibleFreeGame(
+        title: title,
+        categories: categories,
+        description: description,
+        blockPacksAndDlc: blockPacksAndDlc,
+        blockAiAndComicSlop: blockAiAndComicSlop,
+      )) {
+        continue;
+      }
 
       final promotions = raw['promotions'] as Map<String, dynamic>?;
       if (promotions == null) continue;
@@ -174,6 +198,9 @@ class EpicService {
       return 1;
     });
     return drops;
+    } catch (_) {
+      return [];
+    }
   }
 
   /// Parses Epic Games order history / library JSON returned by authenticated WebView script.

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
 import '../theme/aureon_theme.dart';
@@ -26,16 +27,23 @@ class LibraryScreen extends StatelessWidget {
     final epicCount = appState.allLibraryGames
         .where((g) => g.store == StorePlatform.epic)
         .length;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final gridCols = screenWidth >= 900
+        ? (screenWidth ~/ 185).clamp(4, 7)
+        : (screenWidth >= 600 ? 4 : 3);
 
     return RefreshIndicator(
       color: AureonColors.champagne,
       backgroundColor: AureonColors.obsidianElevated,
-      onRefresh: () => appState.scanFreeDrops(runAutoClaimIfEnabled: false),
+      onRefresh: () async {
+        await appState.syncPcLocalGames();
+        await appState.resolveMissingLibraryArtwork();
+      },
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(22, 6, 22, 0),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -54,14 +62,47 @@ class LibraryScreen extends StatelessWidget {
                             const SizedBox(height: 4),
                             Text(
                               appState.allLibraryGames.isEmpty
-                                  ? 'Connect Steam & Epic to unify your vault'
-                                  : '${appState.allLibraryGames.length} Mixed • $steamCount Steam • $epicCount Epic${appState.totalHoursPlayed > 0 ? ' • ${appState.totalHoursPlayed}h' : ''}',
+                                  ? 'Connect Steam & Epic to unify your games'
+                                  : '${appState.allLibraryGames.length} Games • $steamCount Steam • $epicCount Epic${appState.installedPcCount > 0 ? ' • ${appState.installedPcCount} Installed' : ''}',
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
                           ],
                         ),
                       ),
-                      if (games.isNotEmpty) ...[
+                      if (appState.isWindowsPc)
+                        GestureDetector(
+                          onTap: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final count = await appState.syncPcLocalGames();
+                            if (context.mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Synced $count installed PC games from Steam & Epic!',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            margin: const EdgeInsets.only(right: 8),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AureonColors.obsidianElevated,
+                              border: Border.all(
+                                  color: AureonColors.emeraldClaim
+                                      .withValues(alpha: 0.6)),
+                            ),
+                            child: const Icon(
+                              Icons.computer_rounded,
+                              size: 18,
+                              color: AureonColors.emeraldClaim,
+                            ),
+                          ),
+                        ),
+                      if (games.isNotEmpty)
                         GestureDetector(
                           onTap: () {
                             final pick = appState.pickRandomLibraryGame();
@@ -90,14 +131,13 @@ class LibraryScreen extends StatelessWidget {
                             ),
                           ),
                         ),
-                      ],
                       PopupMenuButton<LibrarySort>(
                         color: AureonColors.obsidianElevated,
                         onSelected: appState.setLibrarySort,
                         itemBuilder: (_) => const [
                           PopupMenuItem(
                             value: LibrarySort.mostPlayed,
-                            child: Text('Sort: Most Played'),
+                            child: Text('Sort: Installed & Most Played'),
                           ),
                           PopupMenuItem(
                             value: LibrarySort.alphabetical,
@@ -140,7 +180,7 @@ class LibraryScreen extends StatelessWidget {
                           ),
                           child: Icon(
                             appState.capsuleGridMode
-                                ? Icons.view_carousel_outlined
+                                ? Icons.view_list_rounded
                                 : Icons.grid_view_rounded,
                             size: 18,
                             color: AureonColors.champagne,
@@ -149,11 +189,11 @@ class LibraryScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   GlossyGlassCard(
                     borderRadius: 28,
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                     child: TextField(
                       onChanged: appState.setLibrarySearch,
                       style: const TextStyle(
@@ -165,7 +205,7 @@ class LibraryScreen extends StatelessWidget {
                         border: InputBorder.none,
                         icon: const Icon(Icons.search_rounded,
                             size: 18, color: AureonColors.champagne),
-                        hintText: 'Search mixed Steam & Epic library...',
+                        hintText: 'Search Library...',
                         hintStyle: const TextStyle(
                           color: AureonColors.mutedSlate,
                           fontSize: 13,
@@ -180,7 +220,7 @@ class LibraryScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -208,9 +248,20 @@ class LibraryScreen extends StatelessWidget {
                           onTap: () =>
                               appState.setLibraryFilter(LibraryFilter.epic),
                         ),
+                        if (appState.installedPcCount > 0) ...[
+                          const SizedBox(width: 8),
+                          GlossyFilterPill(
+                            label: 'Installed (${appState.installedPcCount})',
+                            selected: appState.libraryFilter ==
+                                LibraryFilter.installed,
+                            icon: Icons.download_done_rounded,
+                            onTap: () => appState
+                                .setLibraryFilter(LibraryFilter.installed),
+                          ),
+                        ],
                         const SizedBox(width: 8),
                         GlossyFilterPill(
-                          label: 'Auto-Claimed',
+                          label: 'Claimed',
                           selected: appState.libraryFilter ==
                               LibraryFilter.autoClaimed,
                           icon: Icons.auto_awesome_rounded,
@@ -220,7 +271,7 @@ class LibraryScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 16),
                   if (appState.syncingLibrary)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 28),
@@ -231,7 +282,7 @@ class LibraryScreen extends StatelessWidget {
                                 strokeWidth: 2, color: AureonColors.champagne),
                             SizedBox(height: 12),
                             Text(
-                              'Syncing your games into Obsidian Vault...',
+                              'Syncing games & cover art...',
                               style: TextStyle(color: AureonColors.warmGrey),
                             ),
                           ],
@@ -239,95 +290,63 @@ class LibraryScreen extends StatelessWidget {
                       ),
                     )
                   else if (games.isEmpty)
-                    _EmptyLibraryShowcase(appState: appState)
-                  else if (appState.capsuleGridMode)
-                    SizedBox(
-                      height: 274,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: games.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 14),
-                        itemBuilder: (context, index) {
-                          final game = games[index];
-                          return GlossyCapsuleGameCard(
-                            title: game.title,
-                            subtitle: game.playtimeFormatted,
-                            imageUrl: game.imageUrl.isNotEmpty
-                                ? game.imageUrl
-                                : game.headerUrl,
-                            storeTag: game.store.shortTag,
-                            storeColor: game.store == StorePlatform.steam
-                                ? AureonColors.steamAccent
-                                : AureonColors.epicAccent,
-                            showCrownOrClaimed: game.claimedViaSentinel,
-                            onTap: () => GameDetailSheet.open(
-                              context,
-                              appState: appState,
-                              libraryGame: game,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                    _EmptyLibraryShowcase(appState: appState),
                 ],
               ),
             ),
           ),
 
+          // True Game Launcher Portrait Box-Art Grid (Screenshot 3 style!)
           if (!appState.syncingLibrary &&
               games.isNotEmpty &&
-              !appState.capsuleGridMode)
+              appState.capsuleGridMode)
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: 0.64,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridCols,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 0.67,
                 ),
                 itemCount: games.length,
                 itemBuilder: (context, index) {
                   final game = games[index];
-                  return GlossyCapsuleGameCard(
+                  return LauncherCoverCard(
                     title: game.title,
-                    subtitle: game.playtimeFormatted,
                     imageUrl: game.imageUrl.isNotEmpty
                         ? game.imageUrl
                         : game.headerUrl,
+                    fallbackUrls: game.fallbackUrls,
                     storeTag: game.store.shortTag,
                     storeColor: game.store == StorePlatform.steam
                         ? AureonColors.steamAccent
-                        : AureonColors.epicAccent,
-                    showCrownOrClaimed: game.claimedViaSentinel,
-                    width: 168,
-                    height: 256,
+                        : AureonColors.champagne,
+                    isInstalled: game.installedOnPc,
+                    claimedViaSentinel: game.claimedViaSentinel,
+                    playtimeLabel:
+                        game.playtimeMinutes > 0 ? game.playtimeFormatted : '',
                     onTap: () => GameDetailSheet.open(
                       context,
                       appState: appState,
                       libraryGame: game,
                     ),
+                    onLaunchTap: game.installedOnPc &&
+                            game.launchUri != null &&
+                            game.launchUri!.isNotEmpty
+                        ? () => launchUrl(Uri.parse(game.launchUri!))
+                        : null,
                   );
                 },
               ),
             ),
 
+          // Compact List Mode (when user toggles view icon)
           if (!appState.syncingLibrary &&
-              games.length > 3 &&
-              appState.capsuleGridMode) ...[
+              games.isNotEmpty &&
+              !appState.capsuleGridMode)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 10),
-              sliver: SliverToBoxAdapter(
-                child: Text(
-                  'All Synced Titles (${games.length})',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        color: AureonColors.champagneLight,
-                      ),
-                ),
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               sliver: SliverList.builder(
                 itemCount: games.length,
                 itemBuilder: (context, index) {
@@ -335,7 +354,7 @@ class LibraryScreen extends StatelessWidget {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: GlossyGlassCard(
-                      borderRadius: 22,
+                      borderRadius: 20,
                       padding: const EdgeInsets.all(10),
                       onTap: () => GameDetailSheet.open(
                         context,
@@ -345,13 +364,15 @@ class LibraryScreen extends StatelessWidget {
                       child: Row(
                         children: [
                           ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(12),
                             child: AureonArtwork(
                               url: g.headerUrl.isNotEmpty
                                   ? g.headerUrl
                                   : g.imageUrl,
-                              width: 72,
-                              height: 48,
+                              fallbackUrls: g.fallbackUrls,
+                              width: 78,
+                              height: 50,
+                              fallbackLabel: g.title,
                             ),
                           ),
                           const SizedBox(width: 14),
@@ -380,7 +401,14 @@ class LibraryScreen extends StatelessWidget {
                               ],
                             ),
                           ),
-                          if (g.claimedViaSentinel)
+                          if (g.installedOnPc && g.launchUri != null)
+                            IconButton(
+                              onPressed: () =>
+                                  launchUrl(Uri.parse(g.launchUri!)),
+                              icon: const Icon(Icons.play_circle_filled_rounded,
+                                  color: AureonColors.champagne, size: 26),
+                            )
+                          else if (g.claimedViaSentinel)
                             const Padding(
                               padding: EdgeInsets.only(right: 6),
                               child: Icon(Icons.auto_awesome_rounded,
@@ -395,10 +423,9 @@ class LibraryScreen extends StatelessWidget {
                 },
               ),
             ),
-          ],
 
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(22, 20, 22, 118),
+            padding: const EdgeInsets.fromLTRB(20, 22, 20, 118),
             sliver: SliverToBoxAdapter(
               child: Column(
                 children: [
@@ -409,8 +436,8 @@ class LibraryScreen extends StatelessWidget {
                         ? 'Steam • ${appState.steamAccount.displayName}'
                         : 'Connect Steam Account',
                     description: appState.steamAccount.isConnected
-                        ? '${appState.steamAccount.gameCount} synced games • ${appState.hasSteamCookies ? 'Auto-claim cookie ready' : 'Public profile mode'}'
-                        : 'Sign in with Steam or QR to import games & enable automatic Steam free-license claiming.',
+                        ? '${appState.steamAccount.gameCount} synced games • ${appState.hasSteamCookies ? 'Auto-claim cookie ready' : 'Profile synced'}'
+                        : 'Sign in with Steam or QR to import games & auto-claim free Steam games.',
                     trailingText:
                         appState.steamAccount.isConnected ? 'Synced' : 'Sign In →',
                     onTap: () => Navigator.of(context).push(
@@ -430,8 +457,8 @@ class LibraryScreen extends StatelessWidget {
                         ? 'Epic • ${appState.epicAccount.displayName}'
                         : 'Connect Epic Games',
                     description: appState.epicAccount.isConnected
-                        ? '${appState.epicAccount.gameCount} synced Epic titles • Weekly mystery drop watcher active'
-                        : 'Sign in with Epic Games to merge your library & unlock 1-tap free game claiming.',
+                        ? '${appState.epicAccount.gameCount} synced Epic titles'
+                        : 'Sign in with Epic Games to merge your library & claim free games.',
                     trailingText:
                         appState.epicAccount.isConnected ? 'Synced' : 'Sign In →',
                     onTap: () => Navigator.of(context).push(
@@ -449,8 +476,8 @@ class LibraryScreen extends StatelessWidget {
                     glowColor: AureonColors.emeraldClaim,
                     title: 'Auto-Claim Background Sentinel',
                     description: appState.sentinelRunning
-                        ? 'Running silently in background every ${appState.settings.checkIntervalMinutes}m while you sleep.'
-                        : 'Enable persistent background auto-claimer & notifications.',
+                        ? 'Watching full games only (no DLC packs, no AI slop).'
+                        : 'Tap to configure background auto-claim & portals.',
                     trailingText:
                         appState.sentinelRunning ? 'Active' : 'Configure →',
                     onTap: onOpenVault,
@@ -483,7 +510,7 @@ class _EmptyLibraryShowcase extends StatelessWidget {
                 imageUrl: '',
                 storeTag: 'STEAM',
                 storeColor: AureonColors.steamAccent,
-                height: 238,
+                height: 226,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => AccountWebViewScreen(
@@ -503,7 +530,7 @@ class _EmptyLibraryShowcase extends StatelessWidget {
                 storeTag: 'EPIC',
                 storeColor: AureonColors.champagne,
                 showCrownOrClaimed: true,
-                height: 238,
+                height: 226,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => AccountWebViewScreen(
@@ -518,10 +545,20 @@ class _EmptyLibraryShowcase extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         GlossyFilterPill(
-          label: 'Or Link via SteamID / Account Hub',
+          label: appState.isWindowsPc
+              ? 'Scan Installed PC Games'
+              : 'Or Link via SteamID / Account Hub',
           selected: false,
-          icon: Icons.manage_accounts_outlined,
-          onTap: () => AccountsHubSheet.show(context, appState),
+          icon: appState.isWindowsPc
+              ? Icons.computer_rounded
+              : Icons.manage_accounts_outlined,
+          onTap: () {
+            if (appState.isWindowsPc) {
+              appState.syncPcLocalGames();
+            } else {
+              AccountsHubSheet.show(context, appState);
+            }
+          },
         ),
       ],
     );

@@ -101,7 +101,7 @@ class MainActivity : FlutterActivity() {
                             title,
                             body,
                             url,
-                            (System.currentTimeMillis() % 100000).toInt()
+                            AureonSentinelService.SUMMARY_DROP_NOTIF_ID
                         )
                         result.success(null)
                     }

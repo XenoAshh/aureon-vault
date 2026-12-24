@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/game_models.dart';
+import 'content_filter_service.dart';
 
 class StoreInfo {
   final String id;
@@ -311,7 +312,10 @@ class DealsService {
   }
 
   /// Fetches live active free game giveaways from GamerPower (covers Epic, Steam, GOG, Itch.io, etc.)
-  Future<List<FreeDropItem>> fetchGamerPowerFreeDrops() async {
+  Future<List<FreeDropItem>> fetchGamerPowerFreeDrops({
+    bool blockPacksAndDlc = true,
+    bool blockAiAndComicSlop = true,
+  }) async {
     final drops = <FreeDropItem>[];
     try {
       final resp = await _client
@@ -325,11 +329,33 @@ class DealsService {
         for (final raw in list.whereType<Map<String, dynamic>>()) {
           final status = raw['status']?.toString().toLowerCase() ?? '';
           if (status != 'active') continue;
-          final platforms = raw['platforms']?.toString() ?? '';
-          final title = raw['title']?.toString() ?? '';
-          if (title.isEmpty) continue;
+          final type = raw['type']?.toString().toLowerCase() ?? '';
+          if (type != 'game') continue;
 
-          final store = _detectStoreFromText('$title $platforms');
+          final platforms = raw['platforms']?.toString() ?? '';
+          final rawTitle = raw['title']?.toString() ?? '';
+          if (rawTitle.isEmpty) continue;
+
+          final cleanTitle = rawTitle
+              .replaceAll(
+                  RegExp(r'\s*\((Epic Games|Steam|GOG|Mobile)\)\s*Giveaway',
+                      caseSensitive: false),
+                  '')
+              .replaceAll(RegExp(r'\s*Giveaway$', caseSensitive: false), '')
+              .trim();
+          final desc = raw['description']?.toString() ?? '';
+
+          if (!ContentFilterService.isEligibleFreeGame(
+            title: cleanTitle,
+            description: desc,
+            platforms: platforms,
+            blockPacksAndDlc: blockPacksAndDlc,
+            blockAiAndComicSlop: blockAiAndComicSlop,
+          )) {
+            continue;
+          }
+
+          final store = _detectStoreFromText('$rawTitle $platforms');
           final worthStr = raw['worth']?.toString() ?? 'N/A';
           final worthUsd = double.tryParse(
                   worthStr.replaceAll(RegExp(r'[^0-9.]'), '')) ??
@@ -341,20 +367,14 @@ class DealsService {
           drops.add(
             FreeDropItem(
               id: 'gp_${raw['id']}',
-              title: title
-                  .replaceAll(
-                      RegExp(r'\s*\((Epic Games|Steam|GOG|Mobile)\)\s*Giveaway',
-                          caseSensitive: false),
-                      '')
-                  .replaceAll(RegExp(r'\s*Giveaway$', caseSensitive: false), '')
-                  .trim(),
+              title: cleanTitle,
               store: store,
               source: 'GamerPower • $platforms',
               imageUrl: raw['thumbnail']?.toString() ?? '',
               wideImageUrl: raw['image']?.toString() ?? '',
               worthText: worthStr == 'N/A' ? 'FREE' : worthStr,
               worthUsd: worthUsd,
-              description: raw['description']?.toString() ?? '',
+              description: desc,
               instructions: raw['instructions']?.toString() ?? '',
               claimUrl: url,
               endDate: DateTime.tryParse(endStr),

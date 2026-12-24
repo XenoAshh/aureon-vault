@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/game_models.dart';
+import 'content_filter_service.dart';
 
 class SteamClaimOutcome {
   final bool claimed;
@@ -137,10 +138,10 @@ class SteamService {
     }).toList();
   }
 
-  /// Enriches raw Steam AppIDs (e.g. from dynamicstore/userdata/) into LibraryGame objects.
+  /// Enriches raw Steam AppIDs into LibraryGame objects with real hashed artwork URLs.
   Future<List<LibraryGame>> enrichAppIds(
     List<String> appIds, {
-    int maxFetch = 40,
+    int maxFetch = 45,
   }) async {
     final results = <LibraryGame>[];
     final subset = appIds.take(maxFetch).toList();
@@ -167,8 +168,15 @@ class SteamService {
             if (entry != null && entry['success'] == true) {
               final info = entry['data'] as Map<String, dynamic>? ?? {};
               final name = info['name']?.toString();
+              final header = info['header_image']?.toString();
+              final capsule = info['capsule_image']?.toString();
               if (name != null && name.isNotEmpty) {
-                return buildSteamLibraryGame(appId: appId, title: name);
+                return buildSteamLibraryGame(
+                  appId: appId,
+                  title: name,
+                  resolvedHeaderUrl: header,
+                  resolvedCapsuleUrl: capsule,
+                );
               }
             }
           }
@@ -185,34 +193,56 @@ class SteamService {
     required String title,
     int playtimeMinutes = 0,
     bool claimedViaSentinel = false,
+    bool installedOnPc = false,
+    String? launchUri,
+    String? resolvedHeaderUrl,
+    String? resolvedCapsuleUrl,
     DateTime? addedAt,
   }) {
+    final portrait =
+        'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900.jpg';
+    final header = resolvedHeaderUrl?.isNotEmpty == true
+        ? resolvedHeaderUrl!
+        : 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg';
+    final fallbacks = <String>[
+      if (resolvedHeaderUrl?.isNotEmpty == true) resolvedHeaderUrl!,
+      'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900_2x.jpg',
+      'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
+      if (resolvedCapsuleUrl?.isNotEmpty == true) resolvedCapsuleUrl!,
+    ];
+
     return LibraryGame(
       id: 'steam_$appId',
       title: title,
       store: StorePlatform.steam,
       steamAppId: appId,
-      imageUrl:
-          'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900.jpg',
-      headerUrl:
-          'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
+      imageUrl: portrait,
+      headerUrl: header,
+      fallbackUrls: fallbacks,
       playtimeMinutes: playtimeMinutes,
-      subtitle: playtimeMinutes > 0 ? '' : 'Steam Library',
+      subtitle: installedOnPc
+          ? 'Installed on PC'
+          : (playtimeMinutes > 0 ? '' : 'Steam Library'),
       genres: const ['Steam PC'],
       storeUrl: 'https://store.steampowered.com/app/$appId/',
       claimedViaSentinel: claimedViaSentinel,
+      installedOnPc: installedOnPc,
+      launchUri: launchUri ?? 'steam://rungameid/$appId',
       addedAt: addedAt,
     );
   }
 
-  /// Fetches live 100%-off / Free-to-Keep promotional games on Steam Store.
-  Future<List<FreeDropItem>> fetchSteamFreePromotions() async {
+  /// Fetches live 100%-off / Free-to-Keep full games on Steam Store (excluding starter packs, DLCs, and AI slop).
+  Future<List<FreeDropItem>> fetchSteamFreePromotions({
+    bool blockPacksAndDlc = true,
+    bool blockAiAndComicSlop = true,
+  }) async {
     final drops = <FreeDropItem>[];
     try {
       final resp = await _client
           .get(
             Uri.parse(
-              'https://store.steampowered.com/search/results/?maxprice=free&specials=1&json=1',
+              'https://store.steampowered.com/search/results/?maxprice=free&specials=1&category1=998&json=1',
             ),
             headers: _headers(),
           )
@@ -227,11 +257,31 @@ class SteamService {
           final appId = appMatch?.group(1);
           if (name.isEmpty || appId == null) continue;
 
-          // Resolve exact package subid & original price from Steam appdetails
-          final details = await _fetchSteamAppPackageDetails(appId);
-          if (!details.isFreeToKeep && details.subId == null) {
+          if (!ContentFilterService.isEligibleFreeGame(
+            title: name,
+            blockPacksAndDlc: blockPacksAndDlc,
+            blockAiAndComicSlop: blockAiAndComicSlop,
+          )) {
             continue;
           }
+
+          final details = await _fetchSteamAppPackageDetails(appId);
+          if (!details.isFreeToKeep) continue;
+
+          if (!ContentFilterService.isEligibleFreeGame(
+            title: name,
+            steamAppType: details.appType,
+            genres: details.genres,
+            description: '${details.description} ${details.fullDisclosureText}',
+            blockPacksAndDlc: blockPacksAndDlc,
+            blockAiAndComicSlop: blockAiAndComicSlop,
+          )) {
+            continue;
+          }
+
+          final wideArt = details.headerImage.isNotEmpty
+              ? details.headerImage
+              : 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg';
 
           drops.add(
             FreeDropItem(
@@ -241,13 +291,12 @@ class SteamService {
               source: 'Steam 100% Off Special',
               imageUrl:
                   'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900.jpg',
-              wideImageUrl:
-                  'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
+              wideImageUrl: wideArt,
               worthText: details.worthText,
               worthUsd: details.worthUsd,
               description: details.description.isNotEmpty
                   ? details.description
-                  : 'Limited-time Steam 100% discount free-to-keep promotion.',
+                  : 'Limited-time Steam 100% discount free-to-keep game.',
               instructions:
                   'Automatically claims via your authenticated Steam session or 1-tap Add to Account.',
               claimUrl: 'https://store.steampowered.com/app/$appId/',
@@ -266,9 +315,13 @@ class SteamService {
       ({
         String? subId,
         bool isFreeToKeep,
+        String appType,
+        List<String> genres,
         String worthText,
         double worthUsd,
         String description,
+        String fullDisclosureText,
+        String headerImage,
       })> _fetchSteamAppPackageDetails(String appId) async {
     try {
       final resp = await _client
@@ -284,7 +337,17 @@ class SteamService {
         final entry = decoded[appId] as Map<String, dynamic>?;
         if (entry != null && entry['success'] == true) {
           final data = entry['data'] as Map<String, dynamic>? ?? {};
+          final appType = data['type']?.toString() ?? 'game';
           final desc = data['short_description']?.toString() ?? '';
+          final detailed = data['detailed_description']?.toString() ?? '';
+          final about = data['about_the_game']?.toString() ?? '';
+          final headerImg = data['header_image']?.toString() ?? '';
+          final genreList = (data['genres'] as List<dynamic>? ?? [])
+              .whereType<Map<String, dynamic>>()
+              .map((g) => g['description']?.toString() ?? '')
+              .where((s) => s.isNotEmpty)
+              .toList();
+
           final priceOverview =
               data['price_overview'] as Map<String, dynamic>?;
           final initialCents =
@@ -323,9 +386,13 @@ class SteamService {
             subId: freeSubId,
             isFreeToKeep:
                 discountPct >= 100 || (initialCents > 0 && finalCents == 0),
+            appType: appType,
+            genres: genreList,
             worthText: worthText,
             worthUsd: worthUsd,
             description: desc,
+            fullDisclosureText: '$detailed $about',
+            headerImage: headerImg,
           );
         }
       }
@@ -333,10 +400,33 @@ class SteamService {
     return (
       subId: null,
       isFreeToKeep: false,
+      appType: 'unknown',
+      genres: const <String>[],
       worthText: 'FREE',
       worthUsd: 0.0,
       description: '',
+      fullDisclosureText: '',
+      headerImage: '',
     );
+  }
+
+  /// Fetches owned Steam app IDs directly from Steam's dynamicstore userdata endpoint.
+  Future<Set<String>> fetchOwnedAppIds(Map<String, String> cookies) async {
+    if (cookies.isEmpty) return {};
+    try {
+      final resp = await _client
+          .get(
+            Uri.parse('https://store.steampowered.com/dynamicstore/userdata/'),
+            headers: _headers(cookies),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final map = jsonDecode(resp.body) as Map<String, dynamic>;
+        final owned = map['rgOwnedApps'] as List<dynamic>? ?? [];
+        return owned.map((e) => e.toString()).toSet();
+      }
+    } catch (_) {}
+    return {};
   }
 
   /// Claims a free Steam license using authenticated `steamLoginSecure` + `sessionid` cookies.
@@ -350,7 +440,16 @@ class SteamService {
     if (steamLoginSecure.isEmpty || sessionId.isEmpty) {
       return const SteamClaimOutcome(
         needsInteractive: true,
-        message: 'Sign in to Steam first to enable automatic license claiming.',
+        message: 'Sign in to Steam first to auto-claim free games.',
+      );
+    }
+
+    // Check if already owned before posting
+    final ownedBefore = await fetchOwnedAppIds(cookies);
+    if (ownedBefore.contains(appId)) {
+      return const SteamClaimOutcome(
+        alreadyOwned: true,
+        message: 'Already owned in your Steam library.',
       );
     }
 
@@ -363,61 +462,66 @@ class SteamService {
     if (resolvedSubId == null || resolvedSubId.isEmpty) {
       return const SteamClaimOutcome(
         needsInteractive: true,
-        message: 'Package ID unavailable; tap to claim directly on Steam.',
+        message: 'Open Steam page to confirm free license.',
       );
     }
 
-    try {
-      final resp = await _client
-          .post(
-            Uri.parse(
-              'https://store.steampowered.com/checkout/addfreelicense/$resolvedSubId',
-            ),
-            headers: {
-              ..._headers(cookies),
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'Origin': 'https://store.steampowered.com',
-              'Referer': 'https://store.steampowered.com/app/$appId/',
-            },
-            body: 'action=add_to_cart&sessionid=${Uri.encodeQueryComponent(sessionId)}&ajax=1',
-          )
-          .timeout(const Duration(seconds: 15));
+    final endpoints = [
+      'https://store.steampowered.com/checkout/addfreelicense/$resolvedSubId',
+      'https://store.steampowered.com/freelicense/addfreelicense/$resolvedSubId',
+    ];
 
-      final bodyLower = resp.body.toLowerCase();
-      if (resp.statusCode == 200) {
-        if (bodyLower.contains('already') ||
-            bodyLower.contains('you already own')) {
-          return const SteamClaimOutcome(
-            alreadyOwned: true,
-            message: 'Already owned in your Steam library.',
-          );
+    for (final ep in endpoints) {
+      try {
+        final resp = await _client
+            .post(
+              Uri.parse(ep),
+              headers: {
+                ..._headers(cookies),
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Origin': 'https://store.steampowered.com',
+                'Referer': 'https://store.steampowered.com/app/$appId/',
+              },
+              body:
+                  'action=add_to_cart&sessionid=${Uri.encodeQueryComponent(sessionId)}&ajax=true',
+            )
+            .timeout(const Duration(seconds: 12));
+
+        final bodyLower = resp.body.toLowerCase();
+        if (resp.statusCode == 200) {
+          if (bodyLower.contains('already') ||
+              bodyLower.contains('you already own')) {
+            return const SteamClaimOutcome(
+              alreadyOwned: true,
+              message: 'Already owned in your Steam library.',
+            );
+          }
+          if (bodyLower == '[]' ||
+              bodyLower.contains('has been added') ||
+              bodyLower.contains('your account now has') ||
+              bodyLower.contains('"purchaseresultdetail":0') ||
+              bodyLower.contains('"success":1')) {
+            return const SteamClaimOutcome(
+              claimed: true,
+              message: 'Claimed directly to your Steam account!',
+            );
+          }
         }
-        if (bodyLower.contains('has been added') ||
-            bodyLower.contains('your account now has') ||
-            bodyLower.contains('"purchaseresultdetail":0') ||
-            bodyLower.contains('"success":1') ||
-            bodyLower.contains('addfreelicense')) {
-          return const SteamClaimOutcome(
-            claimed: true,
-            message: 'Claimed directly to your Steam account!',
-          );
-        }
-        if (bodyLower.contains('login') || bodyLower.contains('sign in')) {
-          return const SteamClaimOutcome(
-            needsInteractive: true,
-            message: 'Steam session expired. Re-sign in to renew auto-claim.',
-          );
-        }
-      }
-      return SteamClaimOutcome(
-        needsInteractive: true,
-        message: 'Steam returned status ${resp.statusCode}; tap to verify.',
-      );
-    } catch (e) {
-      return SteamClaimOutcome(
-        needsInteractive: true,
-        message: 'Network check paused: $e',
+      } catch (_) {}
+    }
+
+    // Re-check dynamicstore userdata to verify if Steam added it silently
+    final ownedAfter = await fetchOwnedAppIds(cookies);
+    if (ownedAfter.contains(appId)) {
+      return const SteamClaimOutcome(
+        claimed: true,
+        message: 'Verified added to your Steam account!',
       );
     }
+
+    return const SteamClaimOutcome(
+      needsInteractive: true,
+      message: 'Tap to finish claiming on Steam Store.',
+    );
   }
 }

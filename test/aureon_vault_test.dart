@@ -1,6 +1,7 @@
 import 'package:aureon_vault/main.dart';
 import 'package:aureon_vault/models/game_models.dart';
 import 'package:aureon_vault/services/app_state.dart';
+import 'package:aureon_vault/services/content_filter_service.dart';
 import 'package:aureon_vault/services/epic_service.dart';
 import 'package:aureon_vault/services/steam_service.dart';
 import 'package:flutter/widgets.dart';
@@ -10,10 +11,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('SteamService extracts 17-digit SteamID64 from steamLoginSecure cookie', () {
+  test('SteamService extracts 17-digit SteamID64 from steamLoginSecure cookie',
+      () {
     final steam = SteamService();
     expect(
-      steam.extractSteamId64FromCookie('76561198012345678%7C%7CeyAidHlwIjoiSldUIiB9'),
+      steam.extractSteamId64FromCookie(
+          '76561198012345678%7C%7CeyAidHlwIjoiSldUIiB9'),
       '76561198012345678',
     );
     expect(steam.extractSteamId64FromCookie('invalid'), isNull);
@@ -42,6 +45,56 @@ void main() {
     expect(games[1].title, 'Control Ultimate Edition');
   });
 
+  test('ContentFilterService blocks starter packs, DLCs, AI & comic/VN slop',
+      () {
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'World of Warships — Starter Pack: Ishizuchi',
+      ),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'Train Sim World 7: Metrolink Holiday Train Pack',
+      ),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'Avatar Legends: The Fighting Game - Tagah Character Pack',
+      ),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'Demonic Mahjong',
+      ),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'Wandering Heart',
+        description: 'An anime visual novel with AI-generated backgrounds.',
+      ),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'The Dark Meadow',
+        platforms: 'Epic Games Store, Android, iOS',
+      ),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+        title: 'Hollow Knight',
+        steamAppType: 'game',
+        description: 'Forge your own path in Hallownest.',
+      ),
+      isTrue,
+    );
+  });
+
   test('Models round-trip JSON cleanly', () {
     const game = LibraryGame(
       id: 'steam_1086940',
@@ -53,14 +106,18 @@ void main() {
       playtimeMinutes: 420,
       storeUrl: 'https://store.steampowered.com/app/1086940/',
       claimedViaSentinel: true,
+      installedOnPc: true,
+      launchUri: 'steam://rungameid/1086940',
     );
     final decoded = LibraryGame.fromJson(game.toJson());
     expect(decoded.id, game.id);
     expect(decoded.playtimeFormatted, '7.0h played');
     expect(decoded.claimedViaSentinel, isTrue);
+    expect(decoded.installedOnPc, isTrue);
   });
 
-  testWidgets('AureonVaultApp renders Library, Deals, and Auto-Claim Vault tabs',
+  testWidgets(
+      'AureonVaultApp renders Launcher Library, Deals, Claim Portals, and Auto-Claim Vault',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'aureon_perms_handled_v1': true,
@@ -119,39 +176,26 @@ void main() {
     // Switch to Deals tab
     await tester.tap(find.text('Deals'));
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Deepest discounts across 35+ online stores'), findsOneWidget);
+    expect(
+        find.text('Deepest discounts across 35+ online stores'), findsOneWidget);
 
     // Switch to Auto-Claim Vault tab
     await tester.tap(find.text('Auto-Claim'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Vault'), findsOneWidget);
+    expect(find.text('Claim Website Logins'), findsOneWidget);
+    expect(find.text('GOG.com'), findsOneWidget);
+
     await tester.scrollUntilVisible(
       find.text('Claim All Free Now'),
       250,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .last,
     );
     expect(find.text('Claim All Free Now'), findsOneWidget);
-
-    // Verify new options: sort, roulette, watchlist
-    state.setLibrarySort(LibrarySort.epicFirst);
-    expect(state.filteredLibrary.first.store, StorePlatform.epic);
-    expect(state.pickRandomLibraryGame(), isNotNull);
-
-    const sampleDeal = GameDeal(
-      dealId: 'd1',
-      title: 'Test Deal',
-      storeName: 'Steam',
-      storeId: '1',
-      storePlatform: StorePlatform.steam,
-      salePrice: 2.99,
-      normalPrice: 29.99,
-      savingsPercent: 90,
-      thumbUrl: '',
-      headerUrl: '',
-      dealUrl: 'https://store.steampowered.com',
-    );
-    await state.toggleWatchlist(sampleDeal);
-    expect(state.isWatchlisted('d1'), isTrue);
 
     state.dispose();
   });

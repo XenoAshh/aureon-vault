@@ -124,25 +124,35 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
   }
 
   Future<void> _handlePrimaryAction() async {
+    if (widget.libraryGame != null &&
+        widget.libraryGame!.installedOnPc &&
+        (widget.libraryGame!.launchUri?.isNotEmpty ?? false)) {
+      await launchUrl(Uri.parse(widget.libraryGame!.launchUri!));
+      return;
+    }
+
     if (widget.drop != null &&
         widget.drop!.status != DropClaimStatus.claimed &&
         widget.drop!.status != DropClaimStatus.upcoming) {
       setState(() => _busy = true);
-      if (widget.drop!.store == StorePlatform.steam &&
-          widget.appState.hasSteamCookies) {
-        final res = await widget.appState.runAutoClaimPass();
-        if (mounted) {
-          setState(() => _busy = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(res.summary.isNotEmpty ? res.summary : 'Checked Steam claim')),
-          );
-          if (res.claimedCount > 0) Navigator.of(context).pop();
-        }
+      final res = await widget.appState.claimSingleDrop(widget.drop!);
+      if (!mounted) return;
+      setState(() => _busy = false);
+
+      if (res.claimed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.message)),
+        );
+        Navigator.of(context).pop();
+        return;
+      }
+      if (res.alreadyOwned) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.message)),
+        );
         return;
       }
 
-      setState(() => _busy = false);
-      if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => AccountWebViewScreen(
@@ -170,14 +180,17 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
         ? words.skip(2).join(' ')
         : (words.length > 1 ? words.skip(1).join(' ') : '');
 
+    final isInstalledPc = widget.libraryGame?.installedOnPc == true;
     final ctaLabel = widget.drop != null
         ? (widget.drop!.status == DropClaimStatus.claimed ? 'Owned' : 'Claim')
-        : (widget.deal != null ? 'Get' : 'Open');
+        : (widget.deal != null ? 'Get' : (isInstalledPc ? 'Play' : 'Open'));
     final ctaIcon = widget.drop != null
         ? Icons.auto_awesome_rounded
         : (widget.deal != null
             ? Icons.local_mall_outlined
-            : Icons.open_in_new_rounded);
+            : (isInstalledPc
+                ? Icons.play_arrow_rounded
+                : Icons.open_in_new_rounded));
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -202,7 +215,6 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Staggered Screen 2 Display Title ("Lumie / Lamp")
                           Text(
                             firstLine,
                             style: Theme.of(context).textTheme.displayLarge,
@@ -223,7 +235,6 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                               ),
                             ),
                           const SizedBox(height: 22),
-                          // Hero Glossy Capsule Frame + Floating Callout Nodes
                           SizedBox(
                             height: 320,
                             child: Stack(
@@ -240,7 +251,11 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                                       children: [
                                         AureonArtwork(
                                           url: _imageUrl,
+                                          fallbackUrls:
+                                              widget.libraryGame?.fallbackUrls ??
+                                                  const [],
                                           fit: BoxFit.cover,
+                                          fallbackLabel: _title,
                                         ),
                                         DecoratedBox(
                                           decoration: BoxDecoration(

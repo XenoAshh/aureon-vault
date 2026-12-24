@@ -162,6 +162,8 @@ class StorageService {
   }
 
   static const _kWatchlist = 'aureon_watchlist_v1';
+  static const _kLinkedPortals = 'aureon_linked_portals_v1';
+  static const _kIgnoredDrops = 'aureon_ignored_drops_v1';
 
   Future<bool> hasHandledPermissions() async {
     final prefs = await _prefs;
@@ -194,5 +196,25 @@ class StorageService {
       _kWatchlist,
       jsonEncode(items.map((e) => e.toJson()).toList()),
     );
+  }
+
+  Future<Set<String>> loadLinkedPortals() async {
+    final prefs = await _prefs;
+    return (prefs.getStringList(_kLinkedPortals) ?? const []).toSet();
+  }
+
+  Future<void> saveLinkedPortals(Set<String> ids) async {
+    final prefs = await _prefs;
+    await prefs.setStringList(_kLinkedPortals, ids.toList());
+  }
+
+  Future<Set<String>> loadIgnoredDropIds() async {
+    final prefs = await _prefs;
+    return (prefs.getStringList(_kIgnoredDrops) ?? const []).toSet();
+  }
+
+  Future<void> saveIgnoredDropIds(Set<String> ids) async {
+    final prefs = await _prefs;
+    await prefs.setStringList(_kIgnoredDrops, ids.toList());
   }
 }

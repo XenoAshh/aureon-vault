@@ -76,11 +76,14 @@ class LibraryGame {
   final String? epicCatalogId;
   final String imageUrl;
   final String headerUrl;
+  final List<String> fallbackUrls;
   final int playtimeMinutes;
   final String subtitle;
   final List<String> genres;
   final String storeUrl;
   final bool claimedViaSentinel;
+  final bool installedOnPc;
+  final String? launchUri;
   final DateTime? addedAt;
 
   const LibraryGame({
@@ -92,15 +95,50 @@ class LibraryGame {
     this.epicCatalogId,
     required this.imageUrl,
     required this.headerUrl,
+    this.fallbackUrls = const [],
     this.playtimeMinutes = 0,
     this.subtitle = '',
     this.genres = const [],
     required this.storeUrl,
     this.claimedViaSentinel = false,
+    this.installedOnPc = false,
+    this.launchUri,
     this.addedAt,
   });
 
+  LibraryGame copyWith({
+    String? imageUrl,
+    String? headerUrl,
+    List<String>? fallbackUrls,
+    int? playtimeMinutes,
+    String? subtitle,
+    bool? claimedViaSentinel,
+    bool? installedOnPc,
+    String? launchUri,
+  }) {
+    return LibraryGame(
+      id: id,
+      title: title,
+      store: store,
+      steamAppId: steamAppId,
+      epicNamespace: epicNamespace,
+      epicCatalogId: epicCatalogId,
+      imageUrl: imageUrl ?? this.imageUrl,
+      headerUrl: headerUrl ?? this.headerUrl,
+      fallbackUrls: fallbackUrls ?? this.fallbackUrls,
+      playtimeMinutes: playtimeMinutes ?? this.playtimeMinutes,
+      subtitle: subtitle ?? this.subtitle,
+      genres: genres,
+      storeUrl: storeUrl,
+      claimedViaSentinel: claimedViaSentinel ?? this.claimedViaSentinel,
+      installedOnPc: installedOnPc ?? this.installedOnPc,
+      launchUri: launchUri ?? this.launchUri,
+      addedAt: addedAt,
+    );
+  }
+
   String get playtimeFormatted {
+    if (installedOnPc && playtimeMinutes <= 0) return 'Installed on PC';
     if (playtimeMinutes <= 0) return 'In Library';
     final hours = playtimeMinutes / 60.0;
     if (hours < 1) return '${playtimeMinutes}m played';
@@ -116,11 +154,14 @@ class LibraryGame {
         'epicCatalogId': epicCatalogId,
         'imageUrl': imageUrl,
         'headerUrl': headerUrl,
+        'fallbackUrls': fallbackUrls,
         'playtimeMinutes': playtimeMinutes,
         'subtitle': subtitle,
         'genres': genres,
         'storeUrl': storeUrl,
         'claimedViaSentinel': claimedViaSentinel,
+        'installedOnPc': installedOnPc,
+        'launchUri': launchUri,
         'addedAt': addedAt?.toIso8601String(),
       };
 
@@ -137,6 +178,10 @@ class LibraryGame {
       epicCatalogId: json['epicCatalogId']?.toString(),
       imageUrl: json['imageUrl']?.toString() ?? '',
       headerUrl: json['headerUrl']?.toString() ?? '',
+      fallbackUrls: (json['fallbackUrls'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
       playtimeMinutes: (json['playtimeMinutes'] as num?)?.toInt() ?? 0,
       subtitle: json['subtitle']?.toString() ?? '',
       genres: (json['genres'] as List<dynamic>?)
@@ -145,6 +190,8 @@ class LibraryGame {
           const [],
       storeUrl: json['storeUrl']?.toString() ?? '',
       claimedViaSentinel: json['claimedViaSentinel'] == true,
+      installedOnPc: json['installedOnPc'] == true,
+      launchUri: json['launchUri']?.toString(),
       addedAt: json['addedAt'] != null
           ? DateTime.tryParse(json['addedAt'].toString())
           : null,
@@ -532,6 +579,8 @@ class SentinelSettings {
   final bool steamAutoClaim;
   final bool epicAutoClaim;
   final bool watchGogGiveaways;
+  final bool blockPacksAndDlc;
+  final bool blockAiAndComicSlop;
   final bool quietMode;
   final bool fastAnimations;
   final int checkIntervalMinutes;
@@ -545,11 +594,13 @@ class SentinelSettings {
     this.steamAutoClaim = true,
     this.epicAutoClaim = true,
     this.watchGogGiveaways = true,
+    this.blockPacksAndDlc = true,
+    this.blockAiAndComicSlop = true,
     this.quietMode = false,
     this.fastAnimations = false,
     this.checkIntervalMinutes = 30,
-    this.notifyOnNewFreeDrops = true,
-    this.notifyOnDeepDeals = true,
+    this.notifyOnNewFreeDrops = false,
+    this.notifyOnDeepDeals = false,
     this.minDealDiscountPercent = 80,
     this.lastBackgroundScanAt,
   });
@@ -559,6 +610,8 @@ class SentinelSettings {
     bool? steamAutoClaim,
     bool? epicAutoClaim,
     bool? watchGogGiveaways,
+    bool? blockPacksAndDlc,
+    bool? blockAiAndComicSlop,
     bool? quietMode,
     bool? fastAnimations,
     int? checkIntervalMinutes,
@@ -572,6 +625,8 @@ class SentinelSettings {
       steamAutoClaim: steamAutoClaim ?? this.steamAutoClaim,
       epicAutoClaim: epicAutoClaim ?? this.epicAutoClaim,
       watchGogGiveaways: watchGogGiveaways ?? this.watchGogGiveaways,
+      blockPacksAndDlc: blockPacksAndDlc ?? this.blockPacksAndDlc,
+      blockAiAndComicSlop: blockAiAndComicSlop ?? this.blockAiAndComicSlop,
       quietMode: quietMode ?? this.quietMode,
       fastAnimations: fastAnimations ?? this.fastAnimations,
       checkIntervalMinutes: checkIntervalMinutes ?? this.checkIntervalMinutes,
@@ -588,6 +643,8 @@ class SentinelSettings {
         'steamAutoClaim': steamAutoClaim,
         'epicAutoClaim': epicAutoClaim,
         'watchGogGiveaways': watchGogGiveaways,
+        'blockPacksAndDlc': blockPacksAndDlc,
+        'blockAiAndComicSlop': blockAiAndComicSlop,
         'quietMode': quietMode,
         'fastAnimations': fastAnimations,
         'checkIntervalMinutes': checkIntervalMinutes,
@@ -603,16 +660,86 @@ class SentinelSettings {
         steamAutoClaim: json['steamAutoClaim'] != false,
         epicAutoClaim: json['epicAutoClaim'] != false,
         watchGogGiveaways: json['watchGogGiveaways'] != false,
+        blockPacksAndDlc: json['blockPacksAndDlc'] != false,
+        blockAiAndComicSlop: json['blockAiAndComicSlop'] != false,
         quietMode: json['quietMode'] == true,
         fastAnimations: json['fastAnimations'] == true,
         checkIntervalMinutes:
             (json['checkIntervalMinutes'] as num?)?.toInt() ?? 30,
-        notifyOnNewFreeDrops: json['notifyOnNewFreeDrops'] != false,
-        notifyOnDeepDeals: json['notifyOnDeepDeals'] != false,
+        notifyOnNewFreeDrops: json['notifyOnNewFreeDrops'] == true,
+        notifyOnDeepDeals: json['notifyOnDeepDeals'] == true,
         minDealDiscountPercent:
             (json['minDealDiscountPercent'] as num?)?.toInt() ?? 80,
         lastBackgroundScanAt: json['lastBackgroundScanAt'] != null
             ? DateTime.tryParse(json['lastBackgroundScanAt'].toString())
             : null,
       );
+}
+
+class ClaimPortalSite {
+  final String id;
+  final String name;
+  final String loginUrl;
+  final String giveawaysUrl;
+  final String domainCheck;
+
+  const ClaimPortalSite({
+    required this.id,
+    required this.name,
+    required this.loginUrl,
+    required this.giveawaysUrl,
+    required this.domainCheck,
+  });
+
+  static const List<ClaimPortalSite> allPortals = [
+    ClaimPortalSite(
+      id: 'steam',
+      name: 'Steam',
+      loginUrl: 'https://store.steampowered.com/login/',
+      giveawaysUrl: 'https://store.steampowered.com/search/?maxprice=free&specials=1',
+      domainCheck: 'https://store.steampowered.com',
+    ),
+    ClaimPortalSite(
+      id: 'epic',
+      name: 'Epic Games',
+      loginUrl: 'https://www.epicgames.com/id/login?lang=en-US&redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2Ffree-games',
+      giveawaysUrl: 'https://store.epicgames.com/en-US/free-games',
+      domainCheck: 'https://store.epicgames.com',
+    ),
+    ClaimPortalSite(
+      id: 'gog',
+      name: 'GOG.com',
+      loginUrl: 'https://www.gog.com/en/account',
+      giveawaysUrl: 'https://www.gog.com/en/#giveaway',
+      domainCheck: 'https://www.gog.com',
+    ),
+    ClaimPortalSite(
+      id: 'humble',
+      name: 'Humble Bundle',
+      loginUrl: 'https://www.humblebundle.com/login',
+      giveawaysUrl: 'https://www.humblebundle.com/store',
+      domainCheck: 'https://www.humblebundle.com',
+    ),
+    ClaimPortalSite(
+      id: 'itch',
+      name: 'Itch.io',
+      loginUrl: 'https://itch.io/login',
+      giveawaysUrl: 'https://itch.io/games/on-sale/free',
+      domainCheck: 'https://itch.io',
+    ),
+    ClaimPortalSite(
+      id: 'fanatical',
+      name: 'Fanatical',
+      loginUrl: 'https://www.fanatical.com/en/login',
+      giveawaysUrl: 'https://www.fanatical.com/en/free-games',
+      domainCheck: 'https://www.fanatical.com',
+    ),
+    ClaimPortalSite(
+      id: 'prime',
+      name: 'Prime Gaming',
+      loginUrl: 'https://gaming.amazon.com/home',
+      giveawaysUrl: 'https://gaming.amazon.com/home',
+      domainCheck: 'https://gaming.amazon.com',
+    ),
+  ];
 }
