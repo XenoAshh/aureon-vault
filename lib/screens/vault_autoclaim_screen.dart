@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
+import '../services/currency_formatter.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/glossy_ui.dart';
 import 'account_webview_screen.dart';
@@ -160,6 +161,78 @@ class VaultAutoClaimScreen extends StatelessWidget {
     );
   }
 
+  void _showCheckIntervalSheet(BuildContext context) {
+    const options = [
+      (mins: 15, label: 'Every 15 minutes (Fastest)'),
+      (mins: 30, label: 'Every 30 minutes'),
+      (mins: 60, label: 'Every 1 hour'),
+      (mins: 120, label: 'Every 2 hours'),
+      (mins: 360, label: 'Every 6 hours'),
+      (mins: 720, label: 'Every 12 hours'),
+      (mins: 1440, label: 'Once every 24 hours'),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => Container(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 26),
+        decoration: const BoxDecoration(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1F1C19), Color(0xFF0C0B0A)],
+          ),
+          border: Border(
+            top: BorderSide(color: AureonColors.borderChampagne, width: 1),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Auto-Check Frequency',
+                style: TextStyle(
+                  fontFamily: 'Outfit',
+                  fontSize: 19,
+                  color: AureonColors.champagneLight,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'How often Aureon scans Steam, Epic & claim websites in the background:',
+                style: TextStyle(fontSize: 12, color: AureonColors.warmGrey),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: options.map((opt) {
+                  final selected =
+                      appState.settings.checkIntervalMinutes == opt.mins;
+                  return GlossyFilterPill(
+                    label: opt.label,
+                    selected: selected,
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      appState.updateSettings(
+                        appState.settings
+                            .copyWith(checkIntervalMinutes: opt.mins),
+                      );
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeDrops = appState.freeDrops
@@ -169,16 +242,15 @@ class VaultAutoClaimScreen extends StatelessWidget {
         .where((d) => d.status == DropClaimStatus.upcoming)
         .toList();
 
-    final queueValue = activeDrops
+    final queueValueUsd = activeDrops
         .where((d) =>
             d.selectedForQueue &&
             d.status != DropClaimStatus.claimed &&
             d.status != DropClaimStatus.alreadyOwned)
         .fold<double>(0.0, (s, d) => s + d.worthUsd);
-
-    final wholeDollars = queueValue.floor();
-    final cents =
-        ((queueValue - wholeDollars) * 100).round().toString().padLeft(2, '0');
+    final queueValueInrFormatted = CurrencyFormatter.formatInr(
+      CurrencyFormatter.usdToInr(queueValueUsd),
+    );
 
     return RefreshIndicator(
       color: AureonColors.champagne,
@@ -237,7 +309,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 _StatBadge(
-                  value: '\$${appState.totalSavedUsd.toStringAsFixed(0)}',
+                  value: CurrencyFormatter.formatInr(appState.totalSavedInr),
                   label: 'Total Saved',
                   color: AureonColors.ivoryText,
                 ),
@@ -400,8 +472,8 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 ),
                 Text(
                   appState.settings.lastBackgroundScanAt != null
-                      ? 'Updated ${DateFormat('h:mm a').format(appState.settings.lastBackgroundScanAt!.toLocal())} • Expired promos auto-removed'
-                      : 'Auto-claims full Steam games & removes ended drops live.',
+                      ? 'Updated ${DateFormat('h:mm a').format(appState.settings.lastBackgroundScanAt!.toLocal())} • Checks every ${appState.settings.checkIntervalLabel}'
+                      : 'Checks Steam & Epic every ${appState.settings.checkIntervalLabel} & drops ended promos.',
                   style: const TextStyle(
                     fontSize: 12,
                     color: AureonColors.warmGrey,
@@ -432,6 +504,23 @@ class VaultAutoClaimScreen extends StatelessWidget {
                         appState.settings.copyWith(
                           blockAiAndComicSlop:
                               !appState.settings.blockAiAndComicSlop,
+                        ),
+                      ),
+                    ),
+                    _StatusChip(
+                      label: 'Check: ${appState.settings.checkIntervalLabel}',
+                      ok: true,
+                      onTap: () => _showCheckIntervalSheet(context),
+                    ),
+                    _StatusChip(
+                      label: appState.settings.stealthBackground
+                          ? 'No 24/7 Bar Icon ✓'
+                          : 'Pinned Bar Guard',
+                      ok: appState.settings.stealthBackground,
+                      onTap: () => appState.updateSettings(
+                        appState.settings.copyWith(
+                          stealthBackground:
+                              !appState.settings.stealthBackground,
                         ),
                       ),
                     ),
@@ -607,28 +696,13 @@ class VaultAutoClaimScreen extends StatelessWidget {
                   ],
                 ),
                 const Spacer(),
-                RichText(
-                  text: TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '\$$wholeDollars',
-                        style: const TextStyle(
-                          fontFamily: 'Outfit',
-                          fontSize: 38,
-                          fontWeight: FontWeight.w300,
-                          color: AureonColors.champagne,
-                        ),
-                      ),
-                      TextSpan(
-                        text: '.$cents',
-                        style: const TextStyle(
-                          fontFamily: 'Outfit',
-                          fontSize: 34,
-                          fontWeight: FontWeight.w300,
-                          color: AureonColors.mutedSlate,
-                        ),
-                      ),
-                    ],
+                Text(
+                  queueValueInrFormatted,
+                  style: const TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 38,
+                    fontWeight: FontWeight.w400,
+                    color: AureonColors.champagne,
                   ),
                 ),
               ],
@@ -857,7 +931,7 @@ class _VaultDropItemRow extends StatelessWidget {
                 Row(
                   children: [
                     Text(
-                      drop.worthText,
+                      drop.worthInrFormatted,
                       style: const TextStyle(
                         fontFamily: 'Outfit',
                         fontSize: 18,
@@ -920,13 +994,29 @@ class _VaultDropItemRow extends StatelessWidget {
                     if (drop.endDate != null) ...[
                       const SizedBox(width: 10),
                       Flexible(
-                        child: Text(
-                          'Ends ${DateFormat('MMM d').format(drop.endDate!.toLocal())}',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AureonColors.mutedSlate,
-                          ),
+                        child: Builder(
+                          builder: (_) {
+                            final remaining =
+                                drop.endDate!.toUtc().difference(DateTime.now().toUtc());
+                            final urgent = !isClaimed &&
+                                remaining.inMinutes > 0 &&
+                                remaining.inHours <= 24;
+                            final label = urgent
+                                ? 'Ends in ${remaining.inHours.clamp(1, 24)}h ⚡'
+                                : 'Ends ${DateFormat('MMM d').format(drop.endDate!.toLocal())}';
+                            return Text(
+                              label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight:
+                                    urgent ? FontWeight.w600 : FontWeight.w400,
+                                color: urgent
+                                    ? AureonColors.amberWarn
+                                    : AureonColors.mutedSlate,
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],

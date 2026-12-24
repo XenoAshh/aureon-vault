@@ -15,6 +15,7 @@ class NativeSentinelBridge {
     required bool steamAutoClaim,
     required bool epicAutoClaim,
     required bool notifyNewDrops,
+    bool stealthBackground = true,
   }) async {
     if (!isAndroid) return false;
     try {
@@ -23,6 +24,7 @@ class NativeSentinelBridge {
         'steamAutoClaim': steamAutoClaim,
         'epicAutoClaim': epicAutoClaim,
         'notifyNewDrops': notifyNewDrops,
+        'stealthBackground': stealthBackground,
       });
       return res ?? false;
     } catch (_) {
@@ -69,6 +71,7 @@ class NativeSentinelBridge {
         'steamAutoClaim': settings.steamAutoClaim,
         'epicAutoClaim': settings.epicAutoClaim,
         'notifyNewDrops': settings.notifyOnNewFreeDrops,
+        'stealthBackground': settings.stealthBackground,
       });
     } catch (_) {}
   }

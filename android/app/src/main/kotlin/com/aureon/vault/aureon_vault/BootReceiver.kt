@@ -16,11 +16,17 @@ class BootReceiver : BroadcastReceiver() {
                 Context.MODE_PRIVATE
             )
             if (prefs.getBoolean("sentinelEnabled", true)) {
-                val svcIntent = Intent(context, AureonSentinelService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(svcIntent)
+                val stealth = prefs.getBoolean("stealthBackground", true)
+                val interval = prefs.getInt("intervalMinutes", 30).coerceIn(15, 1440)
+                if (stealth) {
+                    SentinelJobService.schedule(context, interval)
                 } else {
-                    context.startService(svcIntent)
+                    val svcIntent = Intent(context, AureonSentinelService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(svcIntent)
+                    } else {
+                        context.startService(svcIntent)
+                    }
                 }
             }
         }

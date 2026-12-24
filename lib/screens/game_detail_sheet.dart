@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
 import '../theme/aureon_theme.dart';
+import '../widgets/desktop_market_widgets.dart';
 import '../widgets/glossy_ui.dart';
 import 'account_webview_screen.dart';
 
@@ -82,7 +83,7 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
 
   String get _calloutOne {
     if (widget.drop != null) {
-      return '${widget.drop!.store.label} • ${widget.drop!.worthText} Free';
+      return '${widget.drop!.store.label} • ${widget.drop!.worthInrFormatted} Free';
     }
     if (widget.deal != null) {
       return '${widget.deal!.savingsPercent}% Off • ${widget.deal!.storeName}';
@@ -399,6 +400,21 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                               ],
                             ),
                           ),
+                          if (widget.appState.isWindowsPc) ...[
+                            const SizedBox(height: 16),
+                            DesktopPriceHistoryPanel(
+                              appState: widget.appState,
+                              title: _title,
+                              cheapSharkGameId: widget.deal?.cheapSharkGameId,
+                              steamAppId: widget.deal?.steamAppId ??
+                                  widget.libraryGame?.steamAppId ??
+                                  widget.drop?.steamAppId,
+                              currentInrHint:
+                                  widget.deal?.effectiveSaleInr ?? 0,
+                              normalInrHint: widget.deal?.effectiveNormalInr ??
+                                  (widget.libraryGame?.estimatedInr ?? 0),
+                            ),
+                          ],
                         ],
                       ),
                     ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/game_models.dart';
 import 'content_filter_service.dart';
+import 'currency_formatter.dart';
 
 class SteamClaimOutcome {
   final bool claimed;
@@ -327,7 +328,7 @@ class SteamService {
       final resp = await _client
           .get(
             Uri.parse(
-              'https://store.steampowered.com/api/appdetails?appids=$appId&cc=US&l=en',
+              'https://store.steampowered.com/api/appdetails?appids=$appId&cc=IN&l=en',
             ),
             headers: _headers(),
           )
@@ -350,9 +351,11 @@ class SteamService {
 
           final priceOverview =
               data['price_overview'] as Map<String, dynamic>?;
-          final initialCents =
+          final currencyCode =
+              priceOverview?['currency']?.toString().toUpperCase() ?? 'INR';
+          final initialMinor =
               (priceOverview?['initial'] as num?)?.toInt() ?? 0;
-          final finalCents = (priceOverview?['final'] as num?)?.toInt() ?? 0;
+          final finalMinor = (priceOverview?['final'] as num?)?.toInt() ?? 0;
           final discountPct =
               (priceOverview?['discount_percent'] as num?)?.toInt() ?? 0;
 
@@ -377,15 +380,21 @@ class SteamService {
             }
           }
 
-          final worthUsd = initialCents > 0 ? initialCents / 100.0 : 0.0;
-          final worthText = worthUsd > 0
-              ? '\$${worthUsd.toStringAsFixed(2)}'
+          final minorVal = initialMinor > 0 ? initialMinor / 100.0 : 0.0;
+          final worthInr = currencyCode == 'INR'
+              ? minorVal
+              : CurrencyFormatter.usdToInr(minorVal);
+          final worthUsd = currencyCode == 'INR'
+              ? minorVal / CurrencyFormatter.inrPerUsd
+              : minorVal;
+          final worthText = worthInr > 0
+              ? CurrencyFormatter.formatInr(worthInr)
               : (data['is_free'] == true ? 'Free Promo' : 'FREE');
 
           return (
             subId: freeSubId,
             isFreeToKeep:
-                discountPct >= 100 || (initialCents > 0 && finalCents == 0),
+                discountPct >= 100 || (initialMinor > 0 && finalMinor == 0),
             appType: appType,
             genres: genreList,
             worthText: worthText,

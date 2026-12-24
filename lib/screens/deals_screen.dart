@@ -143,6 +143,15 @@ class _DealsScreenState extends State<DealsScreen> {
                         ),
                         const SizedBox(width: 8),
                         GlossyFilterPill(
+                          label: 'Under ₹199',
+                          selected: widget.appState.dealTier ==
+                              DealTierFilter.under199,
+                          icon: Icons.currency_rupee_rounded,
+                          onTap: () => widget.appState
+                              .setDealTier(DealTierFilter.under199),
+                        ),
+                        const SizedBox(width: 8),
+                        GlossyFilterPill(
                           label: '100% Free',
                           selected: widget.appState.dealTier ==
                               DealTierFilter.free100,
@@ -223,7 +232,31 @@ class _DealsScreenState extends State<DealsScreen> {
                     ),
                   ],
                   const SizedBox(height: 18),
-                  if (widget.appState.loadingDeals && deals.isEmpty)
+                  if (widget.appState.dealsError != null && deals.isEmpty)
+                    GlossyGlassCard(
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.wifi_off_rounded,
+                              size: 32, color: AureonColors.coralAlert),
+                          const SizedBox(height: 10),
+                          Text(
+                            widget.appState.dealsError!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: AureonColors.warmGrey, fontSize: 12.5),
+                          ),
+                          const SizedBox(height: 12),
+                          GlossyFilterPill(
+                            label: 'Retry Live Scan',
+                            selected: true,
+                            icon: Icons.refresh_rounded,
+                            onTap: widget.appState.refreshDeals,
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (widget.appState.loadingDeals && deals.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 48),
                       child: Center(

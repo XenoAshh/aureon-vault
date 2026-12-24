@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../services/app_state.dart';
 import '../theme/aureon_theme.dart';
+import '../widgets/desktop_market_widgets.dart';
 import '../widgets/glossy_ui.dart';
 import 'accounts_hub_sheet.dart';
 import 'deals_screen.dart';
@@ -37,6 +38,84 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && !widget.appState.initializing) {
       widget.appState.scanFreeDrops(runAutoClaimIfEnabled: true);
     }
+  }
+
+  Future<void> _openPcPriceLookupDialog() async {
+    final ctrl = TextEditingController();
+    String searchedTitle = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AureonColors.obsidianElevated,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(26),
+            side: const BorderSide(color: AureonColors.borderChampagne),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.candlestick_chart_rounded,
+                  color: AureonColors.champagne),
+              SizedBox(width: 10),
+              Text(
+                'PC Market & Historical Low Lookup',
+                style: TextStyle(
+                  fontFamily: 'Outfit',
+                  color: AureonColors.champagneLight,
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 560,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: ctrl,
+                  onSubmitted: (v) =>
+                      setDialogState(() => searchedTitle = v.trim()),
+                  style: const TextStyle(color: AureonColors.ivoryText),
+                  decoration: InputDecoration(
+                    hintText: 'Enter any PC game title (e.g. Cyberpunk 2077)...',
+                    hintStyle: const TextStyle(color: AureonColors.mutedSlate),
+                    filled: true,
+                    fillColor: AureonColors.obsidianDeep,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide:
+                          const BorderSide(color: AureonColors.borderSubtle),
+                    ),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.search_rounded,
+                          color: AureonColors.champagne),
+                      onPressed: () =>
+                          setDialogState(() => searchedTitle = ctrl.text.trim()),
+                    ),
+                  ),
+                ),
+                if (searchedTitle.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  DesktopPriceHistoryPanel(
+                    key: ValueKey(searchedTitle),
+                    appState: widget.appState,
+                    title: searchedTitle,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close',
+                  style: TextStyle(color: AureonColors.warmGrey)),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
   }
 
   @override
@@ -96,6 +175,43 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           DealsScreen(appState: widget.appState),
           VaultAutoClaimScreen(appState: widget.appState),
         ];
+
+        final useDesktopSidebar = widget.appState.isWindowsPc &&
+            MediaQuery.of(context).size.width >= 840;
+
+        if (useDesktopSidebar) {
+          return Scaffold(
+            body: GlossyObsidianBackdrop(
+              glowAlignment: _tabIndex == 0
+                  ? const Alignment(0.55, -0.55)
+                  : (_tabIndex == 1
+                      ? const Alignment(-0.55, -0.4)
+                      : const Alignment(0.15, -0.65)),
+              child: SafeArea(
+                child: Row(
+                  children: [
+                    DesktopRailSidebar(
+                      appState: widget.appState,
+                      selectedTab: _tabIndex,
+                      onSelectTab: _selectTab,
+                      onOpenAccounts: () =>
+                          AccountsHubSheet.show(context, widget.appState),
+                      onQuickLookup: _openPcPriceLookupDialog,
+                    ),
+                    Expanded(
+                      child: RepaintBoundary(
+                        child: IndexedStack(
+                          index: _tabIndex,
+                          children: pages,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
 
         return Scaffold(
           body: GlossyObsidianBackdrop(

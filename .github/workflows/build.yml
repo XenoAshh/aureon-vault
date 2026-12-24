@@ -79,15 +79,15 @@ jobs:
           merge-multiple: true
       - name: List staged release assets
         run: ls -lh release-assets/
-      - name: Create or update GitHub Release v1.2.0
+      - name: Create or update GitHub Release v1.3.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.2.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.2.0 release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view v1.3.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.3.0 release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create v1.2.0 release-assets/* \
+            gh release create v1.3.0 release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Aureon Vault v1.2.0" \
-              --notes "Persistent Android release signing (in-place updates without losing logins from v1.2.0+), emerald checkmark (✓) badges in front of logged-in claim websites, automatic WebView & portal cookie flush/restore across restarts, and portable Vault Session Backup/Restore in Accounts Hub. Download **AureonVault-arm64.apk** for modern Android phones, **AureonVault-universal.apk** for all Android devices, or **AureonVault-Windows-x64.zip** (aureon_vault.exe) for PC."
+              --title "Aureon Vault v1.3.0" \
+              --notes "All prices in Indian Rupees (₹), stealth background Sentinel without circling 24/7 status-bar icons, customizable 15m–24h auto-check intervals, cleaner deal/drop slop filters, Library Vault Net Worth modal, and PC (.exe)-exclusive wide desktop sidebar with live Price History Trading Chart & Total Steam+Epic Valuation. Installs right over v1.2.0+ without losing logins."
           fi

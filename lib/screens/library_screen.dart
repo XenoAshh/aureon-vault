@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
+import '../services/currency_formatter.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/glossy_ui.dart';
 import 'account_webview_screen.dart';
@@ -17,6 +18,109 @@ class LibraryScreen extends StatelessWidget {
     required this.appState,
     required this.onOpenVault,
   });
+
+  void _showLibraryWorthDialog(
+      BuildContext context, LibraryValuationSummary worth) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AureonColors.obsidianElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: const BorderSide(color: AureonColors.borderChampagne),
+        ),
+        title: Row(
+          children: [
+            const Icon(Icons.diamond_rounded,
+                color: AureonColors.champagne, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Vault Net Worth',
+                    style: TextStyle(
+                      fontFamily: 'Outfit',
+                      fontSize: 20,
+                      color: AureonColors.champagneLight,
+                    ),
+                  ),
+                  Text(
+                    worth.rankTitle,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AureonColors.emeraldClaim,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              worth.totalValueInr > 0
+                  ? CurrencyFormatter.formatInr(worth.totalValueInr)
+                  : 'Scanning...',
+              style: const TextStyle(
+                fontFamily: 'Outfit',
+                fontSize: 34,
+                fontWeight: FontWeight.w500,
+                color: AureonColors.champagne,
+              ),
+            ),
+            Text(
+              'Combined retail value across ${worth.pricedCount}/${worth.totalGames} priced titles',
+              style: const TextStyle(fontSize: 11.5, color: AureonColors.warmGrey),
+            ),
+            const SizedBox(height: 14),
+            _WorthBreakdownRow(
+              label: 'Steam (${worth.steamCount} games)',
+              value: CurrencyFormatter.formatInr(worth.steamValueInr),
+              color: AureonColors.steamAccent,
+            ),
+            const SizedBox(height: 6),
+            _WorthBreakdownRow(
+              label: 'Epic Games (${worth.epicCount} games)',
+              value: CurrencyFormatter.formatInr(worth.epicValueInr),
+              color: AureonColors.champagne,
+            ),
+            const SizedBox(height: 6),
+            _WorthBreakdownRow(
+              label: 'Free Claims Saved',
+              value: CurrencyFormatter.formatInr(worth.freeClaimedValueInr),
+              color: AureonColors.emeraldClaim,
+            ),
+            const SizedBox(height: 6),
+            _WorthBreakdownRow(
+              label: 'Total Hours Played',
+              value: '${appState.totalHoursPlayed}h',
+              color: AureonColors.ivoryText,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              appState.enrichLibraryValuations(maxGames: 120);
+            },
+            child: const Text('Update Prices',
+                style: TextStyle(color: AureonColors.champagne)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close',
+                style: TextStyle(color: AureonColors.warmGrey)),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -268,6 +372,25 @@ class LibraryScreen extends StatelessWidget {
                           onTap: () => appState
                               .setLibraryFilter(LibraryFilter.autoClaimed),
                         ),
+                        if (appState.allLibraryGames.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Builder(
+                            builder: (ctx) {
+                              final worth =
+                                  appState.computeLibraryWorthBreakdown();
+                              final label = worth.totalValueInr > 0
+                                  ? '${CurrencyFormatter.formatCompactInr(worth.totalValueInr)} Worth'
+                                  : 'Vault Worth ₹';
+                              return GlossyFilterPill(
+                                label: label,
+                                selected: false,
+                                icon: Icons.diamond_outlined,
+                                onTap: () =>
+                                    _showLibraryWorthDialog(ctx, worth),
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -559,6 +682,38 @@ class _EmptyLibraryShowcase extends StatelessWidget {
               AccountsHubSheet.show(context, appState);
             }
           },
+        ),
+      ],
+    );
+  }
+}
+
+class _WorthBreakdownRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _WorthBreakdownRow({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label,
+            style: const TextStyle(fontSize: 12.5, color: AureonColors.warmGrey)),
+        Text(
+          value,
+          style: TextStyle(
+            fontFamily: 'Outfit',
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: color,
+          ),
         ),
       ],
     );

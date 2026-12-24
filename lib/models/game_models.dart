@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../services/currency_formatter.dart';
 
 enum StorePlatform {
   steam,
@@ -85,6 +86,7 @@ class LibraryGame {
   final bool installedOnPc;
   final String? launchUri;
   final DateTime? addedAt;
+  final double estimatedInr;
 
   const LibraryGame({
     required this.id,
@@ -104,6 +106,7 @@ class LibraryGame {
     this.installedOnPc = false,
     this.launchUri,
     this.addedAt,
+    this.estimatedInr = 0.0,
   });
 
   LibraryGame copyWith({
@@ -115,6 +118,7 @@ class LibraryGame {
     bool? claimedViaSentinel,
     bool? installedOnPc,
     String? launchUri,
+    double? estimatedInr,
   }) {
     return LibraryGame(
       id: id,
@@ -134,6 +138,7 @@ class LibraryGame {
       installedOnPc: installedOnPc ?? this.installedOnPc,
       launchUri: launchUri ?? this.launchUri,
       addedAt: addedAt,
+      estimatedInr: estimatedInr ?? this.estimatedInr,
     );
   }
 
@@ -163,6 +168,7 @@ class LibraryGame {
         'installedOnPc': installedOnPc,
         'launchUri': launchUri,
         'addedAt': addedAt?.toIso8601String(),
+        'estimatedInr': estimatedInr,
       };
 
   factory LibraryGame.fromJson(Map<String, dynamic> json) {
@@ -195,6 +201,7 @@ class LibraryGame {
       addedAt: json['addedAt'] != null
           ? DateTime.tryParse(json['addedAt'].toString())
           : null,
+      estimatedInr: (json['estimatedInr'] as num?)?.toDouble() ?? 0.0,
     );
   }
 }
@@ -217,6 +224,9 @@ class GameDeal {
   final String dealUrl;
   final String? steamAppId;
   final String currencySymbol;
+  final double? salePriceInrOverride;
+  final double? normalPriceInrOverride;
+  final String? cheapSharkGameId;
 
   const GameDeal({
     required this.dealId,
@@ -235,16 +245,25 @@ class GameDeal {
     required this.headerUrl,
     required this.dealUrl,
     this.steamAppId,
-    this.currencySymbol = '\$',
+    this.currencySymbol = '₹',
+    this.salePriceInrOverride,
+    this.normalPriceInrOverride,
+    this.cheapSharkGameId,
   });
 
-  bool get isFree => salePrice <= 0.001 && savingsPercent >= 100;
+  bool get isFree =>
+      (salePriceInrOverride ?? salePrice) <= 0.001 && savingsPercent >= 100;
+
+  double get effectiveSaleInr =>
+      isFree ? 0.0 : (salePriceInrOverride ?? CurrencyFormatter.usdToInr(salePrice));
+
+  double get effectiveNormalInr =>
+      normalPriceInrOverride ?? CurrencyFormatter.usdToInr(normalPrice);
 
   String get salePriceFormatted =>
-      isFree ? 'FREE' : '$currencySymbol${salePrice.toStringAsFixed(2)}';
+      isFree ? 'FREE' : CurrencyFormatter.formatInr(effectiveSaleInr);
 
-  String get normalPriceFormatted =>
-      '$currencySymbol${normalPrice.toStringAsFixed(2)}';
+  String get normalPriceFormatted => CurrencyFormatter.formatInr(effectiveNormalInr);
 
   Map<String, dynamic> toJson() => {
         'dealId': dealId,
@@ -264,6 +283,9 @@ class GameDeal {
         'dealUrl': dealUrl,
         'steamAppId': steamAppId,
         'currencySymbol': currencySymbol,
+        'salePriceInrOverride': salePriceInrOverride,
+        'normalPriceInrOverride': normalPriceInrOverride,
+        'cheapSharkGameId': cheapSharkGameId,
       };
 
   factory GameDeal.fromJson(Map<String, dynamic> json) => GameDeal(
@@ -286,7 +308,11 @@ class GameDeal {
         headerUrl: json['headerUrl']?.toString() ?? '',
         dealUrl: json['dealUrl']?.toString() ?? '',
         steamAppId: json['steamAppId']?.toString(),
-        currencySymbol: json['currencySymbol']?.toString() ?? '\$',
+        currencySymbol: json['currencySymbol']?.toString() ?? '₹',
+        salePriceInrOverride: (json['salePriceInrOverride'] as num?)?.toDouble(),
+        normalPriceInrOverride:
+            (json['normalPriceInrOverride'] as num?)?.toDouble(),
+        cheapSharkGameId: json['cheapSharkGameId']?.toString(),
       );
 }
 
@@ -345,6 +371,11 @@ class FreeDropItem {
     this.claimedAt,
     this.selectedForQueue = true,
   });
+
+  double get worthInr => CurrencyFormatter.usdToInr(worthUsd);
+
+  String get worthInrFormatted =>
+      CurrencyFormatter.convertWorthTextToInr(worthText, worthUsd);
 
   FreeDropItem copyWith({
     DropClaimStatus? status,
@@ -582,6 +613,7 @@ class SentinelSettings {
   final bool blockPacksAndDlc;
   final bool blockAiAndComicSlop;
   final bool quietMode;
+  final bool stealthBackground;
   final bool fastAnimations;
   final int checkIntervalMinutes;
   final bool notifyOnNewFreeDrops;
@@ -597,6 +629,7 @@ class SentinelSettings {
     this.blockPacksAndDlc = true,
     this.blockAiAndComicSlop = true,
     this.quietMode = false,
+    this.stealthBackground = true,
     this.fastAnimations = false,
     this.checkIntervalMinutes = 30,
     this.notifyOnNewFreeDrops = false,
@@ -604,6 +637,14 @@ class SentinelSettings {
     this.minDealDiscountPercent = 80,
     this.lastBackgroundScanAt,
   });
+
+  String get checkIntervalLabel {
+    if (checkIntervalMinutes < 60) return '$checkIntervalMinutes min';
+    if (checkIntervalMinutes == 60) return '1 hr';
+    final hrs = checkIntervalMinutes / 60.0;
+    if (hrs == hrs.roundToDouble()) return '${hrs.toInt()} hrs';
+    return '$checkIntervalMinutes min';
+  }
 
   SentinelSettings copyWith({
     bool? sentinelEnabled,
@@ -613,6 +654,7 @@ class SentinelSettings {
     bool? blockPacksAndDlc,
     bool? blockAiAndComicSlop,
     bool? quietMode,
+    bool? stealthBackground,
     bool? fastAnimations,
     int? checkIntervalMinutes,
     bool? notifyOnNewFreeDrops,
@@ -628,6 +670,7 @@ class SentinelSettings {
       blockPacksAndDlc: blockPacksAndDlc ?? this.blockPacksAndDlc,
       blockAiAndComicSlop: blockAiAndComicSlop ?? this.blockAiAndComicSlop,
       quietMode: quietMode ?? this.quietMode,
+      stealthBackground: stealthBackground ?? this.stealthBackground,
       fastAnimations: fastAnimations ?? this.fastAnimations,
       checkIntervalMinutes: checkIntervalMinutes ?? this.checkIntervalMinutes,
       notifyOnNewFreeDrops: notifyOnNewFreeDrops ?? this.notifyOnNewFreeDrops,
@@ -646,6 +689,7 @@ class SentinelSettings {
         'blockPacksAndDlc': blockPacksAndDlc,
         'blockAiAndComicSlop': blockAiAndComicSlop,
         'quietMode': quietMode,
+        'stealthBackground': stealthBackground,
         'fastAnimations': fastAnimations,
         'checkIntervalMinutes': checkIntervalMinutes,
         'notifyOnNewFreeDrops': notifyOnNewFreeDrops,
@@ -663,6 +707,7 @@ class SentinelSettings {
         blockPacksAndDlc: json['blockPacksAndDlc'] != false,
         blockAiAndComicSlop: json['blockAiAndComicSlop'] != false,
         quietMode: json['quietMode'] == true,
+        stealthBackground: json['stealthBackground'] != false,
         fastAnimations: json['fastAnimations'] == true,
         checkIntervalMinutes:
             (json['checkIntervalMinutes'] as num?)?.toInt() ?? 30,
@@ -779,4 +824,87 @@ class ClaimPortalSite {
       ],
     ),
   ];
+}
+
+class PriceHistoryPoint {
+  final DateTime date;
+  final double priceInr;
+  final String label;
+  final bool isAllTimeLow;
+
+  const PriceHistoryPoint({
+    required this.date,
+    required this.priceInr,
+    required this.label,
+    this.isAllTimeLow = false,
+  });
+}
+
+class StoreOfferSnapshot {
+  final String storeName;
+  final double priceInr;
+  final double retailInr;
+  final String dealUrl;
+
+  const StoreOfferSnapshot({
+    required this.storeName,
+    required this.priceInr,
+    required this.retailInr,
+    required this.dealUrl,
+  });
+}
+
+class GamePriceHistory {
+  final String title;
+  final double currentInr;
+  final double normalInr;
+  final double historicalLowInr;
+  final DateTime? historicalLowDate;
+  final String cheapestStore;
+  final List<PriceHistoryPoint> points;
+  final List<StoreOfferSnapshot> storeOffers;
+
+  const GamePriceHistory({
+    required this.title,
+    required this.currentInr,
+    required this.normalInr,
+    required this.historicalLowInr,
+    this.historicalLowDate,
+    required this.cheapestStore,
+    required this.points,
+    this.storeOffers = const [],
+  });
+
+  bool get isAtOrNearHistoricalLow =>
+      historicalLowInr > 0 && currentInr <= historicalLowInr * 1.12;
+}
+
+class LibraryValuationSummary {
+  final double steamValueInr;
+  final double epicValueInr;
+  final double freeClaimedValueInr;
+  final int steamCount;
+  final int epicCount;
+  final int pricedCount;
+  final int totalGames;
+
+  const LibraryValuationSummary({
+    required this.steamValueInr,
+    required this.epicValueInr,
+    required this.freeClaimedValueInr,
+    required this.steamCount,
+    required this.epicCount,
+    required this.pricedCount,
+    required this.totalGames,
+  });
+
+  double get totalValueInr => steamValueInr + epicValueInr;
+
+  String get rankTitle {
+    if (totalValueInr >= 150000) return 'Vault Sovereign';
+    if (totalValueInr >= 60000) return 'Grand Archivist';
+    if (totalValueInr >= 20000) return 'Master Collector';
+    if (totalGames > 0) return 'Vault Curator';
+    return 'Starter Vault';
+  }
 }

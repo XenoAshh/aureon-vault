@@ -2,8 +2,10 @@ import 'package:aureon_vault/main.dart';
 import 'package:aureon_vault/models/game_models.dart';
 import 'package:aureon_vault/services/app_state.dart';
 import 'package:aureon_vault/services/content_filter_service.dart';
+import 'package:aureon_vault/services/currency_formatter.dart';
 import 'package:aureon_vault/services/epic_service.dart';
 import 'package:aureon_vault/services/steam_service.dart';
+import 'package:aureon_vault/widgets/desktop_market_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -249,6 +251,140 @@ void main() {
       state.portalCookiesFor('humble')['_simpleauth_sess'],
       'humble_sess_abc',
     );
+    state.dispose();
+  });
+
+  test('INR CurrencyFormatter formats Indian commas & converts GameDeal prices',
+      () {
+    CurrencyFormatter.inrPerUsd = 85.0;
+    expect(CurrencyFormatter.formatInr(1499), '₹1,499');
+    expect(CurrencyFormatter.formatCompactInr(184250), '₹1.84L');
+    expect(CurrencyFormatter.convertWorthTextToInr('\$10.00', 10.0), '₹850');
+
+    const deal = GameDeal(
+      dealId: 'd1',
+      title: 'Cyberpunk 2077',
+      storeName: 'Steam',
+      storeId: '1',
+      storePlatform: StorePlatform.steam,
+      salePrice: 10.0,
+      normalPrice: 40.0,
+      savingsPercent: 75,
+      thumbUrl: '',
+      headerUrl: '',
+      dealUrl: 'https://store.steampowered.com/app/1091500/',
+    );
+    expect(deal.salePriceFormatted, '₹850');
+    expect(deal.normalPriceFormatted, '₹3,400');
+
+    expect(
+      ContentFilterService.isEligibleFreeGame(title: 'Pinlody Midnight'),
+      isFalse,
+    );
+    expect(
+      ContentFilterService.isEligibleFreeGame(
+          title: 'Train Sim World 7: Holiday Express'),
+      isFalse,
+    );
+
+    const cfg = SentinelSettings(
+      checkIntervalMinutes: 120,
+      stealthBackground: true,
+    );
+    final decodedCfg = SentinelSettings.fromJson(cfg.toJson());
+    expect(decodedCfg.checkIntervalMinutes, 120);
+    expect(decodedCfg.checkIntervalLabel, '2 hrs');
+    expect(decodedCfg.stealthBackground, isTrue);
+  });
+
+  testWidgets(
+      'PC-only DesktopRailSidebar and DesktopPriceHistoryPanel render INR valuation and chart',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'aureon_perms_handled_v1': true,
+      'aureon_library_v1': '''[
+        {
+          "id": "steam_1086940",
+          "title": "Baldur's Gate 3",
+          "store": "steam",
+          "steamAppId": "1086940",
+          "imageUrl": "",
+          "headerUrl": "",
+          "storeUrl": "",
+          "estimatedInr": 2999.0
+        },
+        {
+          "id": "epic_aw2",
+          "title": "Alan Wake 2",
+          "store": "epic",
+          "imageUrl": "",
+          "headerUrl": "",
+          "storeUrl": "",
+          "estimatedInr": 2749.0
+        }
+      ]''',
+    });
+
+    final state = AppState();
+    await state.initialize(startBackgroundTasks: false);
+    final worth = state.computeLibraryWorthBreakdown();
+    expect(worth.steamValueInr, 2999.0);
+    expect(worth.epicValueInr, 2749.0);
+    expect(worth.totalValueInr, 5748.0);
+
+    final history = GamePriceHistory(
+      title: "Baldur's Gate 3",
+      currentInr: 2399,
+      normalInr: 2999,
+      historicalLowInr: 1799,
+      historicalLowDate: DateTime(2025, 11, 27),
+      cheapestStore: 'Steam',
+      points: [
+        PriceHistoryPoint(
+            date: DateTime(2025, 1, 1), priceInr: 2999, label: 'Launch MSRP'),
+        PriceHistoryPoint(
+            date: DateTime(2025, 11, 27),
+            priceInr: 1799,
+            label: 'All-Time Low',
+            isAllTimeLow: true),
+        PriceHistoryPoint(
+            date: DateTime(2026, 12, 24), priceInr: 2399, label: 'Live Today'),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                DesktopRailSidebar(
+                  appState: state,
+                  selectedTab: 0,
+                  onSelectTab: (_) {},
+                  onOpenAccounts: () {},
+                  onQuickLookup: () {},
+                ),
+                SizedBox(
+                  width: 520,
+                  child: DesktopPriceHistoryPanel(
+                    appState: state,
+                    title: "Baldur's Gate 3",
+                    preloadedHistory: history,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('₹5,748'), findsOneWidget);
+    expect(find.text('Price History Trading Chart'), findsOneWidget);
+    expect(find.text('₹1,799'), findsOneWidget);
     state.dispose();
   });
 }

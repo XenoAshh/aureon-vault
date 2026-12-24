@@ -2,7 +2,7 @@ class ContentFilterService {
   ContentFilterService._();
 
   static final RegExp _packOrDlcPattern = RegExp(
-    r'\b(starter\s*pack|character\s*pack|train\s*pack|upgrade\s*pack|founder.?s?\s*pack|supporter\s*pack|costume\s*pack|skin\s*pack|weapon\s*pack|map\s*pack|bundle|dlc|add-on|addon|season\s*pass|expansion|soundtrack|ost|artbook|art\s*book|in-game|currency|coins|gems|loot\s*box|demo|playtest|beta\s*access|prologue|trailer|pack:|dlc\s*\d+)\b',
+    r'(?:\b(?:starter\s*pack|character\s*pack|train\s*pack|upgrade\s*pack|founder.?s?\s*pack|supporter\s*pack|costume\s*pack|skin\s*pack|weapon\s*pack|map\s*pack|bundle|dlc|add-on|addon|season\s*pass|expansion|soundtrack|ost|artbook|art\s*book|in-game|currency|coins|gems|loot\s*box|demo|playtest|beta\s*access|prologue|trailer|pack:|dlc\s*\d+)\b|train\s*sim\s*world.*:)',
     caseSensitive: false,
   );
 
@@ -12,7 +12,7 @@ class ContentFilterService {
   );
 
   static final RegExp _slopGenrePattern = RegExp(
-    r'\b(visual\s*novel|dating\s*sim|hentai|waifu|mahjong|solitaire|jigsaw|coloring\s*book|comic\s*book|interactive\s*fiction|ecchi|nsfw|furry|clicker|anime\s*girl|sliding\s*puzzle|hidden\s*cats|100\s*hidden|pinlody|novel)\b',
+    r'\b(visual\s*novel|dating\s*sim|hentai|waifu|mahjong|solitaire|jigsaw|coloring\s*book|comic\s*book|interactive\s*fiction|ecchi|nsfw|furry|clicker|anime\s*girl|sliding\s*puzzle|hidden\s*cats|100\s*hidden|pinlody|wondering\s*heart|novel)\b',
     caseSensitive: false,
   );
 

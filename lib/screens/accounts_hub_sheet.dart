@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
+import '../services/currency_formatter.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/glossy_ui.dart';
 import 'account_webview_screen.dart';
@@ -459,6 +460,15 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                             ),
                           ),
                           _OptionSwitchRow(
+                            title: 'Hide 24/7 Notification Icon',
+                            subtitle:
+                                'Silent Android background checks (zero circling status-bar icon)',
+                            value: settings.stealthBackground,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(stealthBackground: v),
+                            ),
+                          ),
+                          _OptionSwitchRow(
                             title: 'Ultra-Fast Instant UI',
                             subtitle: 'Shorten modal & slide durations to minimum',
                             value: settings.fastAnimations,
@@ -466,7 +476,49 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                               settings.copyWith(fastAnimations: v),
                             ),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Auto-Check Frequency',
+                            style: TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 14,
+                              color: AureonColors.ivoryText,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Checks Steam, Epic & portals every ${settings.checkIntervalLabel}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AureonColors.warmGrey,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: const [
+                              (mins: 15, label: '15m'),
+                              (mins: 30, label: '30m'),
+                              (mins: 60, label: '1h'),
+                              (mins: 120, label: '2h'),
+                              (mins: 360, label: '6h'),
+                              (mins: 720, label: '12h'),
+                              (mins: 1440, label: '24h'),
+                            ].map((opt) {
+                              final selected =
+                                  settings.checkIntervalMinutes == opt.mins;
+                              return GlossyFilterPill(
+                                label: opt.label,
+                                selected: selected,
+                                onTap: () => widget.appState.updateSettings(
+                                  settings.copyWith(
+                                      checkIntervalMinutes: opt.mins),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
@@ -524,6 +576,66 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                           ),
                         ],
                       ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Clean Steam + Epic Vault Worth Breakdown (INR)
+                    Builder(
+                      builder: (context) {
+                        final worth =
+                            widget.appState.computeLibraryWorthBreakdown();
+                        return GlossyGlassCard(
+                          borderRadius: 22,
+                          padding: const EdgeInsets.all(15),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.diamond_outlined,
+                                  color: AureonColors.champagne, size: 22),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      worth.totalValueInr > 0
+                                          ? '${CurrencyFormatter.formatInr(worth.totalValueInr)} • ${worth.rankTitle}'
+                                          : 'Vault Net Worth (${worth.totalGames} Games)',
+                                      style: const TextStyle(
+                                        fontFamily: 'Outfit',
+                                        fontSize: 15.5,
+                                        color: AureonColors.ivoryText,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Steam ${CurrencyFormatter.formatCompactInr(worth.steamValueInr)} + Epic ${CurrencyFormatter.formatCompactInr(worth.epicValueInr)} • Saved ${CurrencyFormatter.formatCompactInr(worth.freeClaimedValueInr)}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AureonColors.warmGrey,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () => widget.appState
+                                    .enrichLibraryValuations(maxGames: 120),
+                                icon: widget.appState.valuatingLibrary
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.6,
+                                          color: AureonColors.champagne,
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh_rounded,
+                                        size: 18, color: AureonColors.champagne),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 12),
 

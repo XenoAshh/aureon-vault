@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../models/game_models.dart';
 import 'artwork_resolver.dart';
 import 'content_filter_service.dart';
+import 'currency_formatter.dart';
 import 'deals_service.dart';
 import 'epic_service.dart';
 import 'native_sentinel_bridge.dart';
@@ -16,7 +17,7 @@ enum LibraryFilter { all, steam, epic, installed, autoClaimed }
 
 enum LibrarySort { mostPlayed, alphabetical, steamFirst, epicFirst }
 
-enum DealTierFilter { allDiscounts, deep75, extreme90, free100, watchlist }
+enum DealTierFilter { allDiscounts, deep75, extreme90, under199, free100, watchlist }
 
 class SingleDropClaimOutcome {
   final bool claimed;
@@ -63,12 +64,14 @@ class AppState extends ChangeNotifier {
   bool _initializing = true;
   bool _syncingLibrary = false;
   bool _resolvingArtwork = false;
+  bool _valuatingLibrary = false;
   bool _loadingDeals = false;
   bool _scanningDrops = false;
   bool _claimingNow = false;
   bool _sentinelRunning = false;
   bool _batteryOptimizedIgnored = false;
   bool _notificationsGranted = false;
+  String? _dealsError;
 
   String _librarySearch = '';
   LibraryFilter _libraryFilter = LibraryFilter.all;
@@ -101,6 +104,7 @@ class AppState extends ChangeNotifier {
   bool get initializing => _initializing;
   bool get syncingLibrary => _syncingLibrary;
   bool get resolvingArtwork => _resolvingArtwork;
+  bool get valuatingLibrary => _valuatingLibrary;
   bool get loadingDeals => _loadingDeals;
   bool get scanningDrops => _scanningDrops;
   bool get claimingNow => _claimingNow;
@@ -108,6 +112,8 @@ class AppState extends ChangeNotifier {
   bool get sentinelRunning => _sentinelRunning;
   bool get batteryOptimizedIgnored => _batteryOptimizedIgnored;
   bool get notificationsGranted => _notificationsGranted;
+  String? get dealsError => _dealsError;
+  double get inrPerUsd => CurrencyFormatter.inrPerUsd;
   bool get hasSteamCookies =>
       (_steamCookies['steamLoginSecure']?.isNotEmpty ?? false) &&
       (_steamCookies['sessionid']?.isNotEmpty ?? false);
@@ -173,6 +179,44 @@ class AppState extends ChangeNotifier {
   double get totalSavedUsd => _claimLogs
       .where((l) => l.outcome == 'claimed')
       .fold<double>(0.0, (sum, e) => sum + e.worthUsd);
+
+  double get totalSavedInr => CurrencyFormatter.usdToInr(totalSavedUsd);
+
+  LibraryValuationSummary computeLibraryWorthBreakdown() {
+    double steamInr = 0.0;
+    double epicInr = 0.0;
+    int steamCnt = 0;
+    int epicCnt = 0;
+    int pricedCnt = 0;
+
+    for (final g in _library) {
+      if (g.store == StorePlatform.steam) {
+        steamCnt++;
+        if (g.estimatedInr > 0) {
+          steamInr += g.estimatedInr;
+          pricedCnt++;
+        }
+      } else if (g.store == StorePlatform.epic) {
+        epicCnt++;
+        if (g.estimatedInr > 0) {
+          epicInr += g.estimatedInr;
+          pricedCnt++;
+        }
+      } else if (g.estimatedInr > 0) {
+        pricedCnt++;
+      }
+    }
+
+    return LibraryValuationSummary(
+      steamValueInr: steamInr,
+      epicValueInr: epicInr,
+      freeClaimedValueInr: totalSavedInr,
+      steamCount: steamCnt,
+      epicCount: epicCnt,
+      pricedCount: pricedCnt,
+      totalGames: _library.length,
+    );
+  }
 
   bool isWatchlisted(String dealId) =>
       _watchlist.any((d) => d.dealId == dealId);
@@ -246,8 +290,16 @@ class AppState extends ChangeNotifier {
 
   Future<void> initialize({bool startBackgroundTasks = true}) async {
     _networkEnabled = startBackgroundTasks;
+    CurrencyFormatter.inrPerUsd = await _storage.loadInrRate();
+    _settings = await _storage.loadSettings();
     _library = await _storage.loadLibrary();
-    _deals = await _storage.loadDeals();
+    _deals = (await _storage.loadDeals())
+        .where((d) => ContentFilterService.isEligibleFreeGame(
+              title: d.title,
+              blockPacksAndDlc: _settings.blockPacksAndDlc,
+              blockAiAndComicSlop: _settings.blockAiAndComicSlop,
+            ))
+        .toList();
     _watchlist = await _storage.loadWatchlist();
     _freeDrops = (await _storage.loadDrops())
         .where((d) =>
@@ -263,7 +315,6 @@ class AppState extends ChangeNotifier {
     _steamCookies = await _storage.loadCookies(StorePlatform.steam);
     _epicCookies = await _storage.loadCookies(StorePlatform.epic);
     _claimLogs = await _storage.loadClaimLogs();
-    _settings = await _storage.loadSettings();
     _linkedPortals = await _storage.loadLinkedPortals();
     _portalCookies.clear();
     for (final site in ClaimPortalSite.allPortals) {
@@ -305,10 +356,99 @@ class AppState extends ChangeNotifier {
     if (startBackgroundTasks) {
       unawaited(syncPcLocalGames());
       unawaited(resolveMissingLibraryArtwork());
+      unawaited(_refreshFxAndValuations());
       unawaited(refreshDeals());
       unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
       _startForegroundHeartbeat();
     }
+  }
+
+  Future<void> _refreshFxAndValuations() async {
+    if (!_networkEnabled) return;
+    final liveRate = await _dealsService.fetchUsdToInrRate();
+    if (liveRate != null && (liveRate - CurrencyFormatter.inrPerUsd).abs() > 0.05) {
+      CurrencyFormatter.inrPerUsd = liveRate;
+      await _storage.saveInrRate(liveRate);
+      notifyListeners();
+    }
+    await enrichLibraryValuations();
+  }
+
+  Future<void> enrichLibraryValuations({int maxGames = 75}) async {
+    if (!_networkEnabled || _valuatingLibrary || _library.isEmpty) return;
+    final needPricing = _library.where((g) => g.estimatedInr <= 0).toList();
+    if (needPricing.isEmpty) return;
+
+    _valuatingLibrary = true;
+    notifyListeners();
+    try {
+      final steamAppIds = needPricing
+          .where((g) => g.store == StorePlatform.steam && g.steamAppId != null)
+          .map((g) => g.steamAppId!)
+          .toSet()
+          .toList();
+
+      final steamPrices = steamAppIds.isNotEmpty
+          ? await _dealsService.fetchSteamPricesInr(steamAppIds,
+              maxFetch: maxGames)
+          : <String, double>{};
+
+      final epicLookup = <String, double>{};
+      final unpricedEpic = needPricing
+          .where((g) => g.store == StorePlatform.epic)
+          .take(15)
+          .toList();
+      for (final ep in unpricedEpic) {
+        final inr = await _dealsService.lookupGameRetailInr(ep.title);
+        if (inr != null && inr > 0) {
+          epicLookup[ep.id] = inr;
+        }
+      }
+
+      bool changed = false;
+      final updated = <LibraryGame>[];
+      for (final g in _library) {
+        if (g.estimatedInr <= 0) {
+          if (g.store == StorePlatform.steam &&
+              g.steamAppId != null &&
+              steamPrices.containsKey(g.steamAppId)) {
+            updated.add(g.copyWith(estimatedInr: steamPrices[g.steamAppId]));
+            changed = true;
+            continue;
+          }
+          if (epicLookup.containsKey(g.id)) {
+            updated.add(g.copyWith(estimatedInr: epicLookup[g.id]));
+            changed = true;
+            continue;
+          }
+        }
+        updated.add(g);
+      }
+      if (changed) {
+        _library = updated;
+        await _storage.saveLibrary(_library);
+      }
+    } finally {
+      _valuatingLibrary = false;
+      notifyListeners();
+    }
+  }
+
+  Future<GamePriceHistory?> fetchGamePriceHistory({
+    String? cheapSharkGameId,
+    String? steamAppId,
+    required String title,
+    double currentInr = 0,
+    double normalInr = 0,
+  }) {
+    if (!_networkEnabled) return Future.value(null);
+    return _dealsService.fetchGamePriceHistory(
+      cheapSharkGameId: cheapSharkGameId,
+      steamAppId: steamAppId,
+      title: title,
+      currentInrHint: currentInr,
+      normalInrHint: normalInr,
+    );
   }
 
   void clearPendingOpenUrl() {
@@ -317,9 +457,9 @@ class AppState extends ChangeNotifier {
 
   void _startForegroundHeartbeat() {
     _foregroundTimer?.cancel();
-    // Fast 5-minute foreground check so Steam/Epic freebies and ended promos stay fresh
+    final mins = _settings.checkIntervalMinutes.clamp(15, 1440);
     _foregroundTimer = Timer.periodic(
-      const Duration(minutes: 5),
+      Duration(minutes: mins),
       (_) async {
         if (_settings.sentinelEnabled) {
           await scanFreeDrops(runAutoClaimIfEnabled: true);
@@ -365,6 +505,7 @@ class AppState extends ChangeNotifier {
         epicAutoClaim: _settings.epicAutoClaim,
         notifyNewDrops:
             _settings.notifyOnNewFreeDrops && !_settings.quietMode,
+        stealthBackground: _settings.stealthBackground,
       );
       _sentinelRunning = started || !_bridge.isAndroid;
     } else {
@@ -998,10 +1139,11 @@ class AppState extends ChangeNotifier {
       return;
     }
     _loadingDeals = true;
+    _dealsError = null;
     notifyListeners();
     try {
       int minSavings = 50;
-      double? maxPrice;
+      double? maxPriceUsd;
       switch (_dealTier) {
         case DealTierFilter.allDiscounts:
           minSavings = 25;
@@ -1012,23 +1154,34 @@ class AppState extends ChangeNotifier {
         case DealTierFilter.extreme90:
           minSavings = 90;
           break;
+        case DealTierFilter.under199:
+          minSavings = 20;
+          maxPriceUsd = 199.0 / CurrencyFormatter.inrPerUsd;
+          break;
         case DealTierFilter.free100:
           minSavings = 100;
-          maxPrice = 0;
+          maxPriceUsd = 0;
           break;
         case DealTierFilter.watchlist:
           break;
       }
 
-      final fetched = await _dealsService.fetchMultiStoreDeals(
+      var fetched = await _dealsService.fetchMultiStoreDeals(
         query: _dealSearch,
         minSavingsPercent: minSavings,
-        maxPrice: maxPrice,
+        maxPriceUsd: maxPriceUsd,
         storeId: _selectedDealStoreId,
         sortBy: _dealSortBy,
+        blockPacksAndDlc: _settings.blockPacksAndDlc,
+        blockAiAndComicSlop: _settings.blockAiAndComicSlop,
       );
+      if (_dealTier == DealTierFilter.under199) {
+        fetched = fetched.where((d) => d.effectiveSaleInr <= 199.0).toList();
+      }
       _deals = fetched;
       await _storage.saveDeals(fetched);
+    } catch (e) {
+      _dealsError = 'Could not load live store deals ($e). Pull down to retry.';
     } finally {
       _loadingDeals = false;
       notifyListeners();
@@ -1406,6 +1559,7 @@ class AppState extends ChangeNotifier {
         storeUrl: drop.claimUrl,
         claimedViaSentinel: true,
         addedAt: DateTime.now(),
+        estimatedInr: drop.worthInr,
       ),
     );
     unawaited(_storage.saveLibrary(_library));
@@ -1426,6 +1580,23 @@ class AppState extends ChangeNotifier {
     await ensureSentinelStarted();
     notifyListeners();
     if (filterChanged) {
+      _deals = _deals
+          .where((d) => ContentFilterService.isEligibleFreeGame(
+                title: d.title,
+                blockPacksAndDlc: next.blockPacksAndDlc,
+                blockAiAndComicSlop: next.blockAiAndComicSlop,
+              ))
+          .toList();
+      _freeDrops = _freeDrops
+          .where((d) => ContentFilterService.isEligibleFreeGame(
+                title: d.title,
+                description: d.description,
+                blockPacksAndDlc: next.blockPacksAndDlc,
+                blockAiAndComicSlop: next.blockAiAndComicSlop,
+              ))
+          .toList();
+      notifyListeners();
+      unawaited(refreshDeals());
       unawaited(scanFreeDrops(runAutoClaimIfEnabled: false));
     }
   }

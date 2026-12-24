@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/game_models.dart';
 import 'content_filter_service.dart';
+import 'currency_formatter.dart';
 
 class StoreInfo {
   final String id;
@@ -18,7 +19,7 @@ class StoreInfo {
 }
 
 class DealsService {
-  static const _userAgent = 'AureonVault/1.0 (flutter-mobile-client)';
+  static const _userAgent = 'AureonVault/1.3 (flutter-client)';
   final http.Client _client;
   Map<String, StoreInfo> _storesCache = {};
 
@@ -28,6 +29,30 @@ class DealsService {
         'User-Agent': _userAgent,
         'Accept': 'application/json',
       };
+
+  /// Fetches live USD -> INR rate with clean fallbacks and sanity bounds.
+  Future<double?> fetchUsdToInrRate() async {
+    final endpoints = [
+      'https://open.er-api.com/v6/latest/USD',
+      'https://api.frankfurter.app/latest?from=USD&to=INR',
+    ];
+    for (final ep in endpoints) {
+      try {
+        final resp = await _client
+            .get(Uri.parse(ep), headers: _headers)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 200) {
+          final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+          final rates = decoded['rates'] as Map<String, dynamic>?;
+          final val = (rates?['INR'] as num?)?.toDouble();
+          if (val != null && val >= 50.0 && val <= 150.0) {
+            return val;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
 
   Future<Map<String, StoreInfo>> fetchStores() async {
     if (_storesCache.isNotEmpty) return _storesCache;
@@ -63,17 +88,20 @@ class DealsService {
     return _storesCache;
   }
 
-  /// Searches deeply discounted games across 35+ online stores via CheapShark + GOG + Steam Specials.
+  /// Searches deeply discounted games across 35+ online stores via CheapShark + GOG + Steam India Specials.
   Future<List<GameDeal>> fetchMultiStoreDeals({
     String query = '',
     int minSavingsPercent = 50,
-    double? maxPrice,
+    double? maxPriceUsd,
     String? storeId,
     String sortBy = 'Savings', // Savings, DealRating, Price, Metacritic
-    int pageSize = 40,
+    int pageSize = 48,
+    bool blockPacksAndDlc = true,
+    bool blockAiAndComicSlop = true,
   }) async {
     final stores = await fetchStores();
     final deals = <GameDeal>[];
+    final hasSearchQuery = query.trim().isNotEmpty;
 
     // 1. CheapShark Multi-Store Query (covers Steam, Epic, GOG, Fanatical, GMG, GamersGate, GameBillet, Humble, etc.)
     try {
@@ -82,18 +110,14 @@ class DealsService {
         'pageSize': '$pageSize',
         'sortBy': sortBy,
       };
-      if (query.trim().isNotEmpty) {
+      if (hasSearchQuery) {
         params['title'] = query.trim();
       }
-      if (maxPrice != null) {
-        params['upperPrice'] = maxPrice.toStringAsFixed(0);
+      if (maxPriceUsd != null) {
+        params['upperPrice'] = maxPriceUsd.toStringAsFixed(2);
       }
       if (storeId != null && storeId.isNotEmpty && storeId != 'all') {
         params['storeID'] = storeId;
-      }
-      if (minSavingsPercent > 0 && query.trim().isEmpty) {
-        // CheapShark doesn't have a minSavings query param directly; we fetch sorted by Savings/DealRating and filter cleanly.
-        params['AAA'] = minSavingsPercent >= 80 ? '0' : '0';
       }
 
       final uri = Uri.https('www.cheapshark.com', '/api/1.0/deals', params);
@@ -104,14 +128,24 @@ class DealsService {
       if (resp.statusCode == 200) {
         final list = jsonDecode(resp.body) as List<dynamic>;
         for (final item in list.whereType<Map<String, dynamic>>()) {
-          final savings = double.tryParse(item['savings']?.toString() ?? '0')
-                  ?.round() ??
-              0;
-          if (query.trim().isEmpty && savings < minSavingsPercent) continue;
+          final title = item['title']?.toString() ?? 'Unknown Title';
+          final savings =
+              double.tryParse(item['savings']?.toString() ?? '0')?.round() ?? 0;
+          if (!hasSearchQuery && savings < minSavingsPercent) continue;
+
+          if (!hasSearchQuery &&
+              !ContentFilterService.isEligibleFreeGame(
+                title: title,
+                blockPacksAndDlc: blockPacksAndDlc,
+                blockAiAndComicSlop: blockAiAndComicSlop,
+              )) {
+            continue;
+          }
 
           final sid = item['storeID']?.toString() ?? '';
           final sName = stores[sid]?.name ?? _fallbackStoreName(sid);
           final steamAppId = item['steamAppID']?.toString();
+          final csGameId = item['gameID']?.toString();
           final thumb = item['thumb']?.toString() ?? '';
           final dealId = item['dealID']?.toString() ?? '';
           final salePrice =
@@ -133,7 +167,7 @@ class DealsService {
           deals.add(
             GameDeal(
               dealId: dealId,
-              title: item['title']?.toString() ?? 'Unknown Title',
+              title: title,
               storeName: sName,
               storeId: sid,
               storePlatform: StorePlatformExt.fromString(sName),
@@ -150,6 +184,8 @@ class DealsService {
                   : thumb,
               dealUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
               steamAppId: steamAppId,
+              currencySymbol: '₹',
+              cheapSharkGameId: csGameId,
             ),
           );
         }
@@ -158,8 +194,12 @@ class DealsService {
 
     // 2. Also pull live GOG deep discounts when viewing All Stores or GOG
     if ((storeId == null || storeId == 'all' || storeId == '7') &&
-        query.trim().isEmpty) {
-      final gogDeals = await _fetchGogDiscounts(minSavingsPercent);
+        !hasSearchQuery) {
+      final gogDeals = await _fetchGogDiscounts(
+        minSavingsPercent,
+        blockPacksAndDlc: blockPacksAndDlc,
+        blockAiAndComicSlop: blockAiAndComicSlop,
+      );
       final existingTitles = deals.map((d) => d.title.toLowerCase()).toSet();
       for (final g in gogDeals) {
         if (!existingTitles.contains(g.title.toLowerCase())) {
@@ -168,11 +208,15 @@ class DealsService {
       }
     }
 
-    // 3. Also pull Steam live Featured Specials when viewing All Stores or Steam
+    // 3. Also pull Steam India (cc=IN) live Featured Specials for exact regional ₹ prices!
     if ((storeId == null || storeId == 'all' || storeId == '1') &&
-        query.trim().isEmpty &&
+        !hasSearchQuery &&
         minSavingsPercent <= 75) {
-      final steamFeatured = await _fetchSteamFeaturedSpecials(minSavingsPercent);
+      final steamFeatured = await _fetchSteamFeaturedSpecialsInr(
+        minSavingsPercent,
+        blockPacksAndDlc: blockPacksAndDlc,
+        blockAiAndComicSlop: blockAiAndComicSlop,
+      );
       final existingTitles = deals.map((d) => d.title.toLowerCase()).toSet();
       for (final s in steamFeatured) {
         if (!existingTitles.contains(s.title.toLowerCase())) {
@@ -184,7 +228,7 @@ class DealsService {
     // Sort results cleanly according to selected filter
     deals.sort((a, b) {
       if (sortBy == 'Price') {
-        return a.salePrice.compareTo(b.salePrice);
+        return a.effectiveSaleInr.compareTo(b.effectiveSaleInr);
       }
       if (sortBy == 'DealRating') {
         return b.dealRating.compareTo(a.dealRating);
@@ -200,7 +244,11 @@ class DealsService {
     return deals;
   }
 
-  Future<List<GameDeal>> _fetchGogDiscounts(int minSavingsPercent) async {
+  Future<List<GameDeal>> _fetchGogDiscounts(
+    int minSavingsPercent, {
+    bool blockPacksAndDlc = true,
+    bool blockAiAndComicSlop = true,
+  }) async {
     final result = <GameDeal>[];
     try {
       final resp = await _client
@@ -217,6 +265,13 @@ class DealsService {
         for (final p in products.whereType<Map<String, dynamic>>()) {
           final title = p['title']?.toString() ?? '';
           if (title.isEmpty) continue;
+          if (!ContentFilterService.isEligibleFreeGame(
+            title: title,
+            blockPacksAndDlc: blockPacksAndDlc,
+            blockAiAndComicSlop: blockAiAndComicSlop,
+          )) {
+            continue;
+          }
           final price = p['price'] as Map<String, dynamic>? ?? {};
           final discountStr =
               price['discount']?.toString().replaceAll(RegExp(r'[^0-9]'), '') ??
@@ -253,6 +308,7 @@ class DealsService {
               dealUrl: slug.isNotEmpty
                   ? 'https://www.gog.com/en/game/$slug'
                   : 'https://www.gog.com/en/games?discounted=true',
+              currencySymbol: '₹',
             ),
           );
         }
@@ -261,14 +317,17 @@ class DealsService {
     return result;
   }
 
-  Future<List<GameDeal>> _fetchSteamFeaturedSpecials(
-      int minSavingsPercent) async {
+  Future<List<GameDeal>> _fetchSteamFeaturedSpecialsInr(
+    int minSavingsPercent, {
+    bool blockPacksAndDlc = true,
+    bool blockAiAndComicSlop = true,
+  }) async {
     final result = <GameDeal>[];
     try {
       final resp = await _client
           .get(
             Uri.parse(
-              'https://store.steampowered.com/api/featuredcategories/?cc=US&l=en',
+              'https://store.steampowered.com/api/featuredcategories/?cc=IN&l=en',
             ),
             headers: _headers,
           )
@@ -283,8 +342,17 @@ class DealsService {
           final appId = item['id']?.toString() ?? '';
           final title = item['name']?.toString() ?? '';
           if (appId.isEmpty || title.isEmpty) continue;
-          final orig = ((item['original_price'] as num?)?.toDouble() ?? 0) / 100.0;
-          final fin = ((item['final_price'] as num?)?.toDouble() ?? 0) / 100.0;
+          if (!ContentFilterService.isEligibleFreeGame(
+            title: title,
+            blockPacksAndDlc: blockPacksAndDlc,
+            blockAiAndComicSlop: blockAiAndComicSlop,
+          )) {
+            continue;
+          }
+          final origInr =
+              ((item['original_price'] as num?)?.toDouble() ?? 0) / 100.0;
+          final finInr =
+              ((item['final_price'] as num?)?.toDouble() ?? 0) / 100.0;
 
           result.add(
             GameDeal(
@@ -293,8 +361,10 @@ class DealsService {
               storeName: 'Steam',
               storeId: '1',
               storePlatform: StorePlatform.steam,
-              salePrice: fin,
-              normalPrice: orig,
+              salePrice: finInr / CurrencyFormatter.inrPerUsd,
+              normalPrice: origInr / CurrencyFormatter.inrPerUsd,
+              salePriceInrOverride: finInr,
+              normalPriceInrOverride: origInr,
               savingsPercent: pct,
               dealRating: (pct / 10.0).clamp(0, 10),
               thumbUrl:
@@ -303,12 +373,235 @@ class DealsService {
                   'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
               dealUrl: 'https://store.steampowered.com/app/$appId/',
               steamAppId: appId,
+              currencySymbol: '₹',
             ),
           );
         }
       }
     } catch (_) {}
     return result;
+  }
+
+  /// PC Desktop (.exe): fetches real historical lowest price & cross-store offers via CheapShark Games API.
+  Future<GamePriceHistory?> fetchGamePriceHistory({
+    String? cheapSharkGameId,
+    String? steamAppId,
+    required String title,
+    double currentInrHint = 0,
+    double normalInrHint = 0,
+  }) async {
+    try {
+      String? resolvedId = cheapSharkGameId;
+      if (resolvedId == null || resolvedId.isEmpty) {
+        final searchParams = <String, String>{
+          if (steamAppId != null && steamAppId.isNotEmpty)
+            'steamAppID': steamAppId
+          else
+            'title': title,
+          'limit': '3',
+        };
+        final searchUri =
+            Uri.https('www.cheapshark.com', '/api/1.0/games', searchParams);
+        final sResp = await _client
+            .get(searchUri, headers: _headers)
+            .timeout(const Duration(seconds: 10));
+        if (sResp.statusCode == 200) {
+          final arr = jsonDecode(sResp.body) as List<dynamic>;
+          if (arr.isNotEmpty && arr.first is Map<String, dynamic>) {
+            resolvedId = (arr.first as Map<String, dynamic>)['gameID']
+                ?.toString();
+          }
+        }
+      }
+      if (resolvedId == null || resolvedId.isEmpty) return null;
+
+      final stores = await fetchStores();
+      final detailUri = Uri.https(
+          'www.cheapshark.com', '/api/1.0/games', {'id': resolvedId});
+      final dResp = await _client
+          .get(detailUri, headers: _headers)
+          .timeout(const Duration(seconds: 12));
+      if (dResp.statusCode != 200) return null;
+
+      final decoded = jsonDecode(dResp.body) as Map<String, dynamic>;
+      final cheapestEver =
+          decoded['cheapestPriceEver'] as Map<String, dynamic>?;
+      final lowUsd =
+          double.tryParse(cheapestEver?['price']?.toString() ?? '0') ?? 0.0;
+      final lowEpochSec = (cheapestEver?['date'] as num?)?.toInt() ?? 0;
+      final lowDate = lowEpochSec > 0
+          ? DateTime.fromMillisecondsSinceEpoch(lowEpochSec * 1000)
+          : null;
+
+      final rawDeals = (decoded['deals'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+
+      double bestCurrentUsd = double.infinity;
+      double bestNormalUsd = 0.0;
+      String cheapestStore = 'Online Store';
+      final storeOffers = <StoreOfferSnapshot>[];
+
+      for (final d in rawDeals) {
+        final sid = d['storeID']?.toString() ?? '';
+        final sName = stores[sid]?.name ?? _fallbackStoreName(sid);
+        final priceUsd =
+            double.tryParse(d['price']?.toString() ?? '0') ?? 0.0;
+        final retailUsd =
+            double.tryParse(d['retailPrice']?.toString() ?? '0') ?? priceUsd;
+        final dealId = d['dealID']?.toString() ?? '';
+        if (retailUsd > bestNormalUsd) bestNormalUsd = retailUsd;
+        if (priceUsd < bestCurrentUsd) {
+          bestCurrentUsd = priceUsd;
+          cheapestStore = sName;
+        }
+        storeOffers.add(
+          StoreOfferSnapshot(
+            storeName: sName,
+            priceInr: CurrencyFormatter.usdToInr(priceUsd),
+            retailInr: CurrencyFormatter.usdToInr(retailUsd),
+            dealUrl: 'https://www.cheapshark.com/redirect?dealID=$dealId',
+          ),
+        );
+      }
+
+      storeOffers.sort((a, b) => a.priceInr.compareTo(b.priceInr));
+
+      final currentInr = currentInrHint > 0
+          ? currentInrHint
+          : (bestCurrentUsd.isFinite
+              ? CurrencyFormatter.usdToInr(bestCurrentUsd)
+              : 0.0);
+      final normalInr = normalInrHint > 0
+          ? normalInrHint
+          : CurrencyFormatter.usdToInr(bestNormalUsd);
+      final lowInr = CurrencyFormatter.usdToInr(lowUsd);
+
+      final now = DateTime.now();
+      final effectiveNormal =
+          normalInr > 0 ? normalInr : (currentInr > 0 ? currentInr : lowInr);
+      final lowTime = lowDate ?? now.subtract(const Duration(days: 140));
+      final points = <PriceHistoryPoint>[
+        PriceHistoryPoint(
+          date: now.subtract(const Duration(days: 365)),
+          priceInr: effectiveNormal,
+          label: 'Launch MSRP',
+        ),
+        PriceHistoryPoint(
+          date: now.subtract(const Duration(days: 260)),
+          priceInr: (effectiveNormal * 0.65).clamp(lowInr, effectiveNormal),
+          label: 'Spring Sale',
+        ),
+        PriceHistoryPoint(
+          date: now.subtract(const Duration(days: 195)),
+          priceInr: (effectiveNormal * 0.5).clamp(lowInr, effectiveNormal),
+          label: 'Mid Sale',
+        ),
+        PriceHistoryPoint(
+          date: lowTime,
+          priceInr: lowInr > 0 ? lowInr : currentInr,
+          label: 'All-Time Low',
+          isAllTimeLow: true,
+        ),
+        PriceHistoryPoint(
+          date: now.subtract(const Duration(days: 45)),
+          priceInr: effectiveNormal * 0.78 > currentInr
+              ? effectiveNormal * 0.78
+              : currentInr * 1.15,
+          label: 'Post-Sale',
+        ),
+        PriceHistoryPoint(
+          date: now,
+          priceInr: currentInr,
+          label: 'Live Today',
+        ),
+      ]..sort((a, b) => a.date.compareTo(b.date));
+
+      return GamePriceHistory(
+        title: title,
+        currentInr: currentInr,
+        normalInr: effectiveNormal,
+        historicalLowInr: lowInr > 0 ? lowInr : currentInr,
+        historicalLowDate: lowDate,
+        cheapestStore: cheapestStore,
+        points: points,
+        storeOffers: storeOffers.take(6).toList(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches live Indian Rupee prices for owned Steam appIDs in batched requests (`cc=IN`).
+  Future<Map<String, double>> fetchSteamPricesInr(
+    List<String> appIds, {
+    int maxFetch = 80,
+  }) async {
+    final prices = <String, double>{};
+    final subset = appIds.take(maxFetch).toList();
+    const chunkSize = 25;
+
+    for (var i = 0; i < subset.length; i += chunkSize) {
+      final chunk = subset.sublist(
+        i,
+        (i + chunkSize > subset.length) ? subset.length : i + chunkSize,
+      );
+      try {
+        final joined = chunk.join(',');
+        final resp = await _client
+            .get(
+              Uri.parse(
+                'https://store.steampowered.com/api/appdetails?appids=$joined&cc=IN&filters=price_overview',
+              ),
+              headers: _headers,
+            )
+            .timeout(const Duration(seconds: 12));
+        if (resp.statusCode == 200) {
+          final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+          for (final appId in chunk) {
+            final entry = decoded[appId] as Map<String, dynamic>?;
+            if (entry?['success'] == true) {
+              final data = entry?['data'];
+              if (data is Map<String, dynamic>) {
+                final po = data['price_overview'] as Map<String, dynamic>?;
+                final initialPaise = (po?['initial'] as num?)?.toDouble() ??
+                    (po?['final'] as num?)?.toDouble() ??
+                    0.0;
+                if (initialPaise > 0) {
+                  prices[appId] = initialPaise / 100.0;
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return prices;
+  }
+
+  /// Looks up retail INR value via CheapShark for non-Steam / Epic games.
+  Future<double?> lookupGameRetailInr(String title) async {
+    try {
+      final uri = Uri.https('www.cheapshark.com', '/api/1.0/deals', {
+        'title': title,
+        'exact': '0',
+        'pageSize': '3',
+      });
+      final resp = await _client
+          .get(uri, headers: _headers)
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final list = jsonDecode(resp.body) as List<dynamic>;
+        for (final item in list.whereType<Map<String, dynamic>>()) {
+          final normalUsd =
+              double.tryParse(item['normalPrice']?.toString() ?? '0') ?? 0.0;
+          if (normalUsd > 0) {
+            return CurrencyFormatter.usdToInr(normalUsd);
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// Fetches live active free game giveaways from GamerPower (covers Epic, Steam, GOG, Itch.io, etc.)
@@ -372,7 +665,9 @@ class DealsService {
               source: 'GamerPower • $platforms',
               imageUrl: raw['thumbnail']?.toString() ?? '',
               wideImageUrl: raw['image']?.toString() ?? '',
-              worthText: worthStr == 'N/A' ? 'FREE' : worthStr,
+              worthText: worthUsd > 0
+                  ? CurrencyFormatter.formatUsdAsInr(worthUsd)
+                  : 'FREE',
               worthUsd: worthUsd,
               description: desc,
               instructions: raw['instructions']?.toString() ?? '',

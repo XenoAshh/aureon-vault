@@ -1,5 +1,6 @@
 package com.aureon.vault.aureon_vault
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.webkit.CookieManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.aureon.vault/sentinel"
@@ -28,6 +30,7 @@ class MainActivity : FlutterActivity() {
             pendingOpenUrl = it
         }
         CookieManager.getInstance().setAcceptCookie(true)
+        AureonSentinelService.createChannels(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -38,10 +41,11 @@ class MainActivity : FlutterActivity() {
 
                 when (call.method) {
                     "startSentinel" -> {
-                        val interval = call.argument<Int>("intervalMinutes") ?: 30
+                        val interval = (call.argument<Int>("intervalMinutes") ?: 30).coerceIn(15, 1440)
                         val steamAuto = call.argument<Boolean>("steamAutoClaim") ?: true
                         val epicAuto = call.argument<Boolean>("epicAutoClaim") ?: true
-                        val notifyNew = call.argument<Boolean>("notifyNewDrops") ?: true
+                        val notifyNew = call.argument<Boolean>("notifyNewDrops") ?: false
+                        val stealth = call.argument<Boolean>("stealthBackground") ?: true
 
                         prefs.edit()
                             .putBoolean("sentinelEnabled", true)
@@ -49,25 +53,39 @@ class MainActivity : FlutterActivity() {
                             .putBoolean("steamAutoClaim", steamAuto)
                             .putBoolean("epicAutoClaim", epicAuto)
                             .putBoolean("notifyNewDrops", notifyNew)
+                            .putBoolean("stealthBackground", stealth)
                             .apply()
 
-                        val svc = Intent(this, AureonSentinelService::class.java)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(svc)
+                        if (stealth) {
+                            stopService(Intent(this, AureonSentinelService::class.java))
+                            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                                ?.cancel(AureonSentinelService.STATUS_NOTIF_ID)
+                            SentinelJobService.schedule(this, interval)
                         } else {
-                            startService(svc)
+                            SentinelJobService.cancel(this)
+                            val svc = Intent(this, AureonSentinelService::class.java)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(svc)
+                            } else {
+                                startService(svc)
+                            }
                         }
                         result.success(true)
                     }
 
                     "stopSentinel" -> {
                         prefs.edit().putBoolean("sentinelEnabled", false).apply()
+                        SentinelJobService.cancel(this)
                         stopService(Intent(this, AureonSentinelService::class.java))
+                        (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                            ?.cancel(AureonSentinelService.STATUS_NOTIF_ID)
                         result.success(true)
                     }
 
                     "isSentinelRunning" -> {
-                        result.success(AureonSentinelService.isRunning)
+                        val active = AureonSentinelService.isRunning ||
+                            SentinelJobService.isScheduled(this)
+                        result.success(active)
                     }
 
                     "syncState" -> {
@@ -75,10 +93,11 @@ class MainActivity : FlutterActivity() {
                         val sid = call.argument<String>("steamSessionId") ?: ""
                         val ownedIds = call.argument<List<String>>("ownedSteamAppIds") ?: emptyList()
                         val claimedIds = call.argument<List<String>>("claimedDropIds") ?: emptyList()
-                        val interval = call.argument<Int>("intervalMinutes") ?: 30
+                        val interval = (call.argument<Int>("intervalMinutes") ?: 30).coerceIn(15, 1440)
                         val steamAuto = call.argument<Boolean>("steamAutoClaim") ?: true
                         val epicAuto = call.argument<Boolean>("epicAutoClaim") ?: true
-                        val notifyNew = call.argument<Boolean>("notifyNewDrops") ?: true
+                        val notifyNew = call.argument<Boolean>("notifyNewDrops") ?: false
+                        val stealth = call.argument<Boolean>("stealthBackground") ?: true
 
                         prefs.edit()
                             .putString("steamLoginSecure", sls)
@@ -89,7 +108,14 @@ class MainActivity : FlutterActivity() {
                             .putBoolean("steamAutoClaim", steamAuto)
                             .putBoolean("epicAutoClaim", epicAuto)
                             .putBoolean("notifyNewDrops", notifyNew)
+                            .putBoolean("stealthBackground", stealth)
                             .apply()
+                        if (prefs.getBoolean("sentinelEnabled", true) && stealth) {
+                            stopService(Intent(this, AureonSentinelService::class.java))
+                            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                                ?.cancel(AureonSentinelService.STATUS_NOTIF_ID)
+                            SentinelJobService.schedule(this, interval)
+                        }
                         result.success(null)
                     }
 
@@ -145,13 +171,20 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "runImmediateCheck" -> {
-                        val svc = Intent(this, AureonSentinelService::class.java).apply {
-                            action = AureonSentinelService.ACTION_RUN_NOW
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(svc)
+                        val stealth = prefs.getBoolean("stealthBackground", true)
+                        if (stealth) {
+                            Executors.newSingleThreadExecutor().execute {
+                                AureonSentinelService.performScanCycle(applicationContext, false)
+                            }
                         } else {
-                            startService(svc)
+                            val svc = Intent(this, AureonSentinelService::class.java).apply {
+                                action = AureonSentinelService.ACTION_RUN_NOW
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(svc)
+                            } else {
+                                startService(svc)
+                            }
                         }
                         result.success(null)
                     }

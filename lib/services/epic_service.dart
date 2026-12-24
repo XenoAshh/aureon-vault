@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/game_models.dart';
 import 'content_filter_service.dart';
+import 'currency_formatter.dart';
 
 class EpicService {
-  static const _userAgent = 'AureonVault/1.0 (flutter-mobile-client)';
+  static const _userAgent = 'AureonVault/1.3 (flutter-client)';
   final http.Client _client;
 
   EpicService({http.Client? client}) : _client = client ?? http.Client();
@@ -16,7 +17,7 @@ class EpicService {
   }) async {
     final uri = Uri.parse(
       'https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions'
-      '?locale=en-US&country=US&allowCountries=US',
+      '?locale=en-US&country=IN&allowCountries=IN',
     );
     try {
       final resp = await _client
@@ -109,16 +110,24 @@ class EpicService {
 
       final priceInfo =
           raw['price']?['totalPrice'] as Map<String, dynamic>? ?? {};
-      final originalPriceCents =
+      final originalPriceMinor =
           (priceInfo['originalPrice'] as num?)?.toInt() ?? 0;
-      final discountPriceCents =
+      final discountPriceMinor =
           (priceInfo['discountPrice'] as num?)?.toInt() ?? 0;
-      final worthUsd = originalPriceCents / 100.0;
+      final currencyCode =
+          priceInfo['currencyCode']?.toString().toUpperCase() ?? 'USD';
+      final minorVal = originalPriceMinor / 100.0;
+      final worthInr = currencyCode == 'INR'
+          ? minorVal
+          : CurrencyFormatter.usdToInr(minorVal);
+      final worthUsd = currencyCode == 'INR'
+          ? minorVal / CurrencyFormatter.inrPerUsd
+          : minorVal;
 
       // Also skip non-free items unless explicitly 0 discountPrice when active
       if (isCurrentlyActive &&
-          discountPriceCents > 0 &&
-          originalPriceCents > 0) {
+          discountPriceMinor > 0 &&
+          originalPriceMinor > 0) {
         continue;
       }
 
@@ -172,7 +181,7 @@ class EpicService {
           source: 'Epic Games Official Store',
           imageUrl: tallImg,
           wideImageUrl: wideImg,
-          worthText: worthUsd > 0 ? '\$${worthUsd.toStringAsFixed(2)}' : 'FREE',
+          worthText: worthInr > 0 ? CurrencyFormatter.formatInr(worthInr) : 'FREE',
           worthUsd: worthUsd,
           description: raw['description']?.toString() ??
               'Free on the Epic Games Store for a limited window.',

@@ -208,6 +208,18 @@ class StorageService {
     await prefs.setStringList(_kLinkedPortals, ids.toList());
   }
 
+  static const _kInrRate = 'aureon_inr_rate_v1';
+
+  Future<double> loadInrRate() async {
+    final prefs = await _prefs;
+    return prefs.getDouble(_kInrRate) ?? 85.0;
+  }
+
+  Future<void> saveInrRate(double rate) async {
+    final prefs = await _prefs;
+    await prefs.setDouble(_kInrRate, rate);
+  }
+
   Future<Set<String>> loadIgnoredDropIds() async {
     final prefs = await _prefs;
     return (prefs.getStringList(_kIgnoredDrops) ?? const []).toSet();
