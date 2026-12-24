@@ -1,0 +1,527 @@
+import 'package:material_ui/material_ui.dart';
+import '../models/game_models.dart';
+import '../services/app_state.dart';
+import '../theme/aureon_theme.dart';
+import '../widgets/glossy_ui.dart';
+import 'account_webview_screen.dart';
+
+class AccountsHubSheet extends StatefulWidget {
+  final AppState appState;
+
+  const AccountsHubSheet({super.key, required this.appState});
+
+  static Future<void> show(BuildContext context, AppState appState) {
+    final fast = appState.settings.fastAnimations;
+    return showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      sheetAnimationStyle: AnimationStyle(
+        duration: Duration(milliseconds: fast ? 110 : 175),
+        reverseDuration: Duration(milliseconds: fast ? 90 : 135),
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+      builder: (_) => AccountsHubSheet(appState: appState),
+    );
+  }
+
+  @override
+  State<AccountsHubSheet> createState() => _AccountsHubSheetState();
+}
+
+class _AccountsHubSheetState extends State<AccountsHubSheet> {
+  final TextEditingController _steamIdCtrl = TextEditingController();
+  final TextEditingController _steamKeyCtrl = TextEditingController();
+  bool _linkingManual = false;
+  bool _showManualSteam = false;
+
+  @override
+  void dispose() {
+    _steamIdCtrl.dispose();
+    _steamKeyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: widget.appState,
+        builder: (context, _) {
+          final steam = widget.appState.steamAccount;
+          final epic = widget.appState.epicAccount;
+          final settings = widget.appState.settings;
+
+          return Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.9,
+            ),
+            decoration: const BoxDecoration(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0xFF1F1C19),
+                  Color(0xFF0C0B0A),
+                ],
+              ),
+              border: Border(
+                top: BorderSide(color: AureonColors.borderChampagne, width: 1),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  22,
+                  12,
+                  22,
+                  24 + MediaQuery.of(context).viewInsets.bottom,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(4),
+                          color: AureonColors.warmGrey.withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(11),
+                          child: Image.asset(
+                            'assets/images/aureon_logo.png',
+                            width: 38,
+                            height: 38,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Accounts & Sentinel',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(fontSize: 26),
+                              ),
+                              const Text(
+                                'Fast-link stores, permissions & sleep options',
+                                style: TextStyle(
+                                  color: AureonColors.warmGrey,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.close_rounded,
+                              color: AureonColors.warmGrey),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+
+                    // Steam Account Card
+                    GlossyGlassCard(
+                      borderRadius: 24,
+                      highlight: steam.isConnected,
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.videogame_asset_rounded,
+                                  color: AureonColors.steamAccent),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      steam.isConnected
+                                          ? steam.displayName
+                                          : 'Steam Account',
+                                      style: const TextStyle(
+                                        fontFamily: 'Outfit',
+                                        fontSize: 17,
+                                        color: AureonColors.ivoryText,
+                                      ),
+                                    ),
+                                    Text(
+                                      steam.isConnected
+                                          ? '${steam.gameCount} games • ${steam.authMethod}'
+                                          : 'Not signed in',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AureonColors.warmGrey,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (steam.isConnected)
+                                IconButton(
+                                  icon: const Icon(Icons.logout_rounded,
+                                      size: 18, color: AureonColors.coralAlert),
+                                  onPressed: () => widget.appState
+                                      .disconnectAccount(StorePlatform.steam),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              GlossyFilterPill(
+                                label: steam.isConnected
+                                    ? 'Re-Sync Steam'
+                                    : 'Sign In via Steam',
+                                selected: true,
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => AccountWebViewScreen(
+                                      mode: WebViewFlowMode.steamLogin,
+                                      appState: widget.appState,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              GlossyFilterPill(
+                                label: _showManualSteam
+                                    ? 'Hide Manual'
+                                    : 'SteamID / API Key',
+                                selected: false,
+                                onTap: () => setState(
+                                    () => _showManualSteam = !_showManualSteam),
+                              ),
+                            ],
+                          ),
+                          if (_showManualSteam) ...[
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _steamIdCtrl,
+                              style: const TextStyle(
+                                  color: AureonColors.ivoryText, fontSize: 13),
+                              decoration: InputDecoration(
+                                labelText: 'SteamID64 or Profile Vanity URL',
+                                labelStyle: const TextStyle(
+                                    color: AureonColors.warmGrey, fontSize: 12),
+                                filled: true,
+                                fillColor: AureonColors.obsidianDeep,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                  borderSide: const BorderSide(
+                                      color: AureonColors.borderSubtle),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _steamKeyCtrl,
+                              style: const TextStyle(
+                                  color: AureonColors.ivoryText, fontSize: 13),
+                              decoration: InputDecoration(
+                                labelText:
+                                    'Optional Steam Web API Key (full list)',
+                                labelStyle: const TextStyle(
+                                    color: AureonColors.warmGrey, fontSize: 12),
+                                filled: true,
+                                fillColor: AureonColors.obsidianDeep,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                  borderSide: const BorderSide(
+                                      color: AureonColors.borderSubtle),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            GlossyFilterPill(
+                              label: _linkingManual
+                                  ? 'Linking...'
+                                  : 'Link Steam Profile',
+                              selected: true,
+                              onTap: () async {
+                                if (_linkingManual) return;
+                                final messenger = ScaffoldMessenger.of(context);
+                                setState(() => _linkingManual = true);
+                                final err = await widget.appState
+                                    .connectSteamManual(
+                                  idOrVanityUrl: _steamIdCtrl.text,
+                                  optionalApiKey: _steamKeyCtrl.text,
+                                );
+                                if (mounted) {
+                                  setState(() => _linkingManual = false);
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(err ??
+                                          'Steam profile linked successfully!'),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Epic Games Account Card
+                    GlossyGlassCard(
+                      borderRadius: 24,
+                      highlight: epic.isConnected,
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.bolt_rounded,
+                                  color: AureonColors.champagne),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      epic.isConnected
+                                          ? epic.displayName
+                                          : 'Epic Games Account',
+                                      style: const TextStyle(
+                                        fontFamily: 'Outfit',
+                                        fontSize: 17,
+                                        color: AureonColors.ivoryText,
+                                      ),
+                                    ),
+                                    Text(
+                                      epic.isConnected
+                                          ? '${epic.gameCount} games synced • ${epic.authMethod}'
+                                          : 'Not signed in',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AureonColors.warmGrey,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (epic.isConnected)
+                                IconButton(
+                                  icon: const Icon(Icons.logout_rounded,
+                                      size: 18, color: AureonColors.coralAlert),
+                                  onPressed: () => widget.appState
+                                      .disconnectAccount(StorePlatform.epic),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          GlossyFilterPill(
+                            label: epic.isConnected
+                                ? 'Re-Sync Epic Library'
+                                : 'Sign In via Epic Games',
+                            selected: true,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => AccountWebViewScreen(
+                                  mode: WebViewFlowMode.epicLogin,
+                                  appState: widget.appState,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Sentinel & Experience Options
+                    GlossyGlassCard(
+                      borderRadius: 24,
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Sentinel & Preferences',
+                            style: TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 17,
+                              color: AureonColors.champagneLight,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          _OptionSwitchRow(
+                            title: 'GOG & Indie Giveaways',
+                            subtitle:
+                                'Also scan GamerPower freebies beyond Steam & Epic',
+                            value: settings.watchGogGiveaways,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(watchGogGiveaways: v),
+                            ),
+                          ),
+                          _OptionSwitchRow(
+                            title: 'Sleep Quiet Mode',
+                            subtitle:
+                                'Keep claiming overnight silently without wake alerts',
+                            value: settings.quietMode,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(
+                                quietMode: v,
+                                notifyOnNewFreeDrops: !v,
+                              ),
+                            ),
+                          ),
+                          _OptionSwitchRow(
+                            title: 'Ultra-Fast Instant UI',
+                            subtitle: 'Shorten modal & slide durations to minimum',
+                            value: settings.fastAnimations,
+                            onChanged: (v) => widget.appState.updateSettings(
+                              settings.copyWith(fastAnimations: v),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              GlossyFilterPill(
+                                label: 'Allow All Permissions',
+                                selected: true,
+                                icon: Icons.verified_user_outlined,
+                                onTap: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  await widget.appState
+                                      .grantAllRecommendedPermissions();
+                                  if (mounted) {
+                                    messenger.showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Permissions updated & background Sentinel active!',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                              GlossyFilterPill(
+                                label: 'Test Alert',
+                                selected: false,
+                                icon: Icons.notifications_active_outlined,
+                                onTap: () async {
+                                  await widget.appState.sendTestNotification();
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Windows PC .EXE Build Info
+                    const GlossyGlassCard(
+                      borderRadius: 22,
+                      padding: EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Icon(Icons.desktop_windows_outlined,
+                              color: AureonColors.champagne, size: 20),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'PC (.exe) Source Ready: Run "flutter build windows --release" inside aureon_vault on Windows.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AureonColors.warmGrey,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _OptionSwitchRow extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _OptionSwitchRow({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 14.5,
+                    color: AureonColors.ivoryText,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AureonColors.warmGrey,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: value,
+            activeTrackColor: AureonColors.champagne,
+            activeThumbColor: AureonColors.obsidianDeep,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+}

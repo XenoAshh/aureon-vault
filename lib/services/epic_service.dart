@@ -1,0 +1,224 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../models/game_models.dart';
+
+class EpicService {
+  static const _userAgent = 'AureonVault/1.0 (flutter-mobile-client)';
+  final http.Client _client;
+
+  EpicService({http.Client? client}) : _client = client ?? http.Client();
+
+  /// Fetches live currently-free & upcoming free games from Epic Games official storefront API.
+  Future<List<FreeDropItem>> fetchEpicFreeGames() async {
+    final uri = Uri.parse(
+      'https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions'
+      '?locale=en-US&country=US&allowCountries=US',
+    );
+    final resp = await _client
+        .get(uri, headers: {'User-Agent': _userAgent})
+        .timeout(const Duration(seconds: 15));
+
+    if (resp.statusCode != 200) {
+      throw Exception('Epic Promotions returned HTTP ${resp.statusCode}');
+    }
+
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final elements = ((decoded['data']?['Catalog']?['searchStore']
+            ?['elements']) as List<dynamic>?) ??
+        [];
+
+    final drops = <FreeDropItem>[];
+    final now = DateTime.now().toUtc();
+
+    for (final raw in elements.whereType<Map<String, dynamic>>()) {
+      final title = raw['title']?.toString() ?? '';
+      if (title.isEmpty) continue;
+
+      final promotions = raw['promotions'] as Map<String, dynamic>?;
+      if (promotions == null) continue;
+
+      final activeGroups =
+          promotions['promotionalOffers'] as List<dynamic>? ?? [];
+      final upcomingGroups =
+          promotions['upcomingPromotionalOffers'] as List<dynamic>? ?? [];
+
+      Map<String, dynamic>? activeOffer;
+      for (final grp in activeGroups.whereType<Map<String, dynamic>>()) {
+        final offers = grp['promotionalOffers'] as List<dynamic>? ?? [];
+        for (final off in offers.whereType<Map<String, dynamic>>()) {
+          final pct =
+              (off['discountSetting']?['discountPercentage'] as num?)?.toInt();
+          if (pct == 0) {
+            activeOffer = off;
+            break;
+          }
+        }
+        if (activeOffer != null) break;
+      }
+
+      Map<String, dynamic>? upcomingOffer;
+      if (activeOffer == null) {
+        for (final grp in upcomingGroups.whereType<Map<String, dynamic>>()) {
+          final offers = grp['promotionalOffers'] as List<dynamic>? ?? [];
+          for (final off in offers.whereType<Map<String, dynamic>>()) {
+            final pct = (off['discountSetting']?['discountPercentage'] as num?)
+                ?.toInt();
+            if (pct == 0) {
+              upcomingOffer = off;
+              break;
+            }
+          }
+          if (upcomingOffer != null) break;
+        }
+      }
+
+      if (activeOffer == null && upcomingOffer == null) continue;
+
+      final chosen = activeOffer ?? upcomingOffer!;
+      final startDate =
+          DateTime.tryParse(chosen['startDate']?.toString() ?? '');
+      final endDate = DateTime.tryParse(chosen['endDate']?.toString() ?? '');
+
+      final isCurrentlyActive = activeOffer != null &&
+          (startDate == null || !now.isBefore(startDate)) &&
+          (endDate == null || now.isBefore(endDate));
+
+      final priceInfo =
+          raw['price']?['totalPrice'] as Map<String, dynamic>? ?? {};
+      final originalPriceCents =
+          (priceInfo['originalPrice'] as num?)?.toInt() ?? 0;
+      final discountPriceCents =
+          (priceInfo['discountPrice'] as num?)?.toInt() ?? 0;
+      final worthUsd = originalPriceCents / 100.0;
+
+      // Also skip non-free items unless explicitly 0 discountPrice when active
+      if (isCurrentlyActive &&
+          discountPriceCents > 0 &&
+          originalPriceCents > 0) {
+        continue;
+      }
+
+      String tallImg = '';
+      String wideImg = '';
+      final keyImages = raw['keyImages'] as List<dynamic>? ?? [];
+      for (final img in keyImages.whereType<Map<String, dynamic>>()) {
+        final type = img['type']?.toString() ?? '';
+        final url = img['url']?.toString() ?? '';
+        if (url.isEmpty) continue;
+        if (type == 'OfferImageTall' || type == 'Thumbnail') {
+          tallImg = url;
+        } else if (type == 'OfferImageWide' ||
+            type == 'DieselStoreFrontWide' ||
+            type == 'VaultClosed') {
+          wideImg = url;
+        }
+      }
+      if (tallImg.isEmpty) tallImg = wideImg;
+      if (wideImg.isEmpty) wideImg = tallImg;
+
+      var slug = '';
+      final mappings =
+          raw['catalogNs']?['mappings'] as List<dynamic>? ?? [];
+      for (final m in mappings.whereType<Map<String, dynamic>>()) {
+        if (m['pageType'] == 'productHome' &&
+            (m['pageSlug']?.toString().isNotEmpty ?? false)) {
+          slug = m['pageSlug'].toString();
+          break;
+        }
+      }
+      if (slug.isEmpty) {
+        slug = raw['productSlug']?.toString() ?? '';
+      }
+      if (slug.isEmpty || slug == '[]') {
+        slug = raw['urlSlug']?.toString() ?? '';
+      }
+      slug = slug.replaceAll('/home', '');
+      final claimUrl = slug.isNotEmpty && slug != '[]'
+          ? 'https://store.epicgames.com/en-US/p/$slug'
+          : 'https://store.epicgames.com/en-US/free-games';
+
+      final offerId = raw['id']?.toString() ?? title;
+      final ns = raw['namespace']?.toString() ?? '';
+
+      drops.add(
+        FreeDropItem(
+          id: 'epic_free_$offerId',
+          title: title,
+          store: StorePlatform.epic,
+          source: 'Epic Games Official Store',
+          imageUrl: tallImg,
+          wideImageUrl: wideImg,
+          worthText: worthUsd > 0 ? '\$${worthUsd.toStringAsFixed(2)}' : 'FREE',
+          worthUsd: worthUsd,
+          description: raw['description']?.toString() ??
+              'Free on the Epic Games Store for a limited window.',
+          instructions: isCurrentlyActive
+              ? 'Active free giveaway on Epic Games Store. Sign in to claim or complete 1-tap order.'
+              : 'Upcoming scheduled Epic Games drop. Auto-Sentinel will alert and prepare claim when unlocked.',
+          claimUrl: claimUrl,
+          epicOfferId: offerId,
+          epicNamespace: ns,
+          startDate: startDate,
+          endDate: endDate,
+          status: isCurrentlyActive
+              ? DropClaimStatus.available
+              : DropClaimStatus.upcoming,
+        ),
+      );
+    }
+
+    // Active drops first, then upcoming
+    drops.sort((a, b) {
+      if (a.status == b.status) return 0;
+      if (a.status == DropClaimStatus.available) return -1;
+      return 1;
+    });
+    return drops;
+  }
+
+  /// Parses Epic Games order history / library JSON returned by authenticated WebView script.
+  static List<LibraryGame> parseEpicLibraryPayload(
+    List<dynamic> rawEntries,
+  ) {
+    final seen = <String>{};
+    final games = <LibraryGame>[];
+
+    for (final entry in rawEntries.whereType<Map<String, dynamic>>()) {
+      final title = (entry['title'] ??
+              entry['description'] ??
+              entry['appName'] ??
+              '')
+          .toString()
+          .trim();
+      if (title.isEmpty) continue;
+      final key = title.toLowerCase();
+      if (!seen.add(key)) continue;
+
+      final namespace = entry['namespace']?.toString() ?? '';
+      final catalogId =
+          (entry['catalogItemId'] ?? entry['offerId'] ?? entry['id'] ?? '')
+              .toString();
+      final slug = entry['slug']?.toString() ?? '';
+      final imageUrl = entry['imageUrl']?.toString() ?? '';
+      final subtitle = entry['subtitle']?.toString() ?? 'Epic Games Library';
+
+      games.add(
+        LibraryGame(
+          id: 'epic_${catalogId.isNotEmpty ? catalogId : key.hashCode}',
+          title: title,
+          store: StorePlatform.epic,
+          epicNamespace: namespace.isNotEmpty ? namespace : null,
+          epicCatalogId: catalogId.isNotEmpty ? catalogId : null,
+          imageUrl: imageUrl,
+          headerUrl: imageUrl,
+          subtitle: subtitle,
+          genres: const ['Epic Games'],
+          storeUrl: slug.isNotEmpty
+              ? 'https://store.epicgames.com/en-US/p/$slug'
+              : 'https://store.epicgames.com/en-US/free-games',
+        ),
+      );
+    }
+    return games;
+  }
+}

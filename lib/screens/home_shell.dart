@@ -1,0 +1,271 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import '../services/app_state.dart';
+import '../theme/aureon_theme.dart';
+import '../widgets/glossy_ui.dart';
+import 'accounts_hub_sheet.dart';
+import 'deals_screen.dart';
+import 'library_screen.dart';
+import 'vault_autoclaim_screen.dart';
+
+class HomeShell extends StatefulWidget {
+  final AppState appState;
+
+  const HomeShell({super.key, required this.appState});
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _tabIndex = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.appState,
+      builder: (context, _) {
+        if (widget.appState.initializing) {
+          return Scaffold(
+            body: GlossyObsidianBackdrop(
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: Image.asset(
+                        'assets/images/aureon_logo.png',
+                        width: 68,
+                        height: 68,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Aureon',
+                      style: TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 38,
+                        fontWeight: FontWeight.w300,
+                        color: AureonColors.champagne,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: AureonColors.champagne,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        final pages = [
+          LibraryScreen(
+            appState: widget.appState,
+            onOpenVault: () => setState(() => _tabIndex = 2),
+          ),
+          DealsScreen(appState: widget.appState),
+          VaultAutoClaimScreen(appState: widget.appState),
+        ];
+
+        return Scaffold(
+          body: GlossyObsidianBackdrop(
+            glowAlignment: _tabIndex == 0
+                ? const Alignment(0.55, -0.55)
+                : (_tabIndex == 1
+                    ? const Alignment(-0.55, -0.4)
+                    : const Alignment(0.15, -0.65)),
+            child: SafeArea(
+              bottom: false,
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      AureonTopBar(
+                        badgeCount: widget.appState.activeClaimableCount,
+                        sentinelActive: widget.appState.sentinelRunning,
+                        onMenuTap: () =>
+                            AccountsHubSheet.show(context, widget.appState),
+                        onVaultTap: () => setState(() => _tabIndex = 2),
+                      ),
+                      Expanded(
+                        child: RepaintBoundary(
+                          child: IndexedStack(
+                            index: _tabIndex,
+                            children: pages,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  // GPU-fast glossy pill bottom navigation dock (zero BackdropFilter drag overhead)
+                  Positioned(
+                    left: 24,
+                    right: 24,
+                    bottom: 20,
+                    child: SafeArea(
+                      top: false,
+                      child: RepaintBoundary(
+                        child: Container(
+                          height: 64,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(36),
+                            gradient: const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color(0xF025221E),
+                                Color(0xFA12100E),
+                              ],
+                            ),
+                            border: Border.all(
+                              color: AureonColors.borderChampagne,
+                              width: 0.9,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0xAA000000),
+                                blurRadius: 20,
+                                offset: Offset(0, 10),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              _NavItem(
+                                label: 'Library',
+                                icon: Icons.grid_view_rounded,
+                                selected: _tabIndex == 0,
+                                onTap: () => _selectTab(0),
+                              ),
+                              _NavItem(
+                                label: 'Deals',
+                                icon: Icons.local_offer_outlined,
+                                selected: _tabIndex == 1,
+                                onTap: () => _selectTab(1),
+                              ),
+                              _NavItem(
+                                label: 'Auto-Claim',
+                                icon: Icons.auto_awesome_rounded,
+                                badge: widget.appState.activeClaimableCount,
+                                selected: _tabIndex == 2,
+                                onTap: () => _selectTab(2),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _selectTab(int idx) {
+    HapticFeedback.selectionClick();
+    setState(() => _tabIndex = idx);
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final int badge;
+  final VoidCallback onTap;
+
+  const _NavItem({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+    this.badge = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          height: 48,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            gradient: selected
+                ? const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      AureonColors.champagneLight,
+                      AureonColors.champagne,
+                    ],
+                  )
+                : null,
+            boxShadow: selected
+                ? const [
+                    BoxShadow(
+                      color: Color(0x38E5C5A3),
+                      blurRadius: 10,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: selected
+                    ? AureonColors.obsidianDeep
+                    : AureonColors.warmGrey,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Outfit',
+                  fontSize: 13.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected
+                      ? AureonColors.obsidianDeep
+                      : AureonColors.ivoryText,
+                ),
+              ),
+              if (badge > 0 && !selected) ...[
+                const SizedBox(width: 5),
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: AureonColors.champagne,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,618 @@
+import 'dart:convert';
+
+enum StorePlatform {
+  steam,
+  epic,
+  gog,
+  fanatical,
+  gmg,
+  humble,
+  gamersgate,
+  other,
+}
+
+extension StorePlatformExt on StorePlatform {
+  String get label {
+    switch (this) {
+      case StorePlatform.steam:
+        return 'Steam';
+      case StorePlatform.epic:
+        return 'Epic Games';
+      case StorePlatform.gog:
+        return 'GOG';
+      case StorePlatform.fanatical:
+        return 'Fanatical';
+      case StorePlatform.gmg:
+        return 'GreenManGaming';
+      case StorePlatform.humble:
+        return 'Humble Store';
+      case StorePlatform.gamersgate:
+        return 'GamersGate';
+      case StorePlatform.other:
+        return 'Store';
+    }
+  }
+
+  String get shortTag {
+    switch (this) {
+      case StorePlatform.steam:
+        return 'STEAM';
+      case StorePlatform.epic:
+        return 'EPIC';
+      case StorePlatform.gog:
+        return 'GOG';
+      case StorePlatform.fanatical:
+        return 'FANATICAL';
+      case StorePlatform.gmg:
+        return 'GMG';
+      case StorePlatform.humble:
+        return 'HUMBLE';
+      case StorePlatform.gamersgate:
+        return 'GAMERSGATE';
+      case StorePlatform.other:
+        return 'DEAL';
+    }
+  }
+
+  static StorePlatform fromString(String value) {
+    final lower = value.toLowerCase();
+    if (lower.contains('steam')) return StorePlatform.steam;
+    if (lower.contains('epic')) return StorePlatform.epic;
+    if (lower.contains('gog')) return StorePlatform.gog;
+    if (lower.contains('fanatical')) return StorePlatform.fanatical;
+    if (lower.contains('greenman') || lower == 'gmg') return StorePlatform.gmg;
+    if (lower.contains('humble')) return StorePlatform.humble;
+    if (lower.contains('gamersgate')) return StorePlatform.gamersgate;
+    return StorePlatform.other;
+  }
+}
+
+class LibraryGame {
+  final String id;
+  final String title;
+  final StorePlatform store;
+  final String? steamAppId;
+  final String? epicNamespace;
+  final String? epicCatalogId;
+  final String imageUrl;
+  final String headerUrl;
+  final int playtimeMinutes;
+  final String subtitle;
+  final List<String> genres;
+  final String storeUrl;
+  final bool claimedViaSentinel;
+  final DateTime? addedAt;
+
+  const LibraryGame({
+    required this.id,
+    required this.title,
+    required this.store,
+    this.steamAppId,
+    this.epicNamespace,
+    this.epicCatalogId,
+    required this.imageUrl,
+    required this.headerUrl,
+    this.playtimeMinutes = 0,
+    this.subtitle = '',
+    this.genres = const [],
+    required this.storeUrl,
+    this.claimedViaSentinel = false,
+    this.addedAt,
+  });
+
+  String get playtimeFormatted {
+    if (playtimeMinutes <= 0) return 'In Library';
+    final hours = playtimeMinutes / 60.0;
+    if (hours < 1) return '${playtimeMinutes}m played';
+    return '${hours.toStringAsFixed(hours >= 10 ? 0 : 1)}h played';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'store': store.name,
+        'steamAppId': steamAppId,
+        'epicNamespace': epicNamespace,
+        'epicCatalogId': epicCatalogId,
+        'imageUrl': imageUrl,
+        'headerUrl': headerUrl,
+        'playtimeMinutes': playtimeMinutes,
+        'subtitle': subtitle,
+        'genres': genres,
+        'storeUrl': storeUrl,
+        'claimedViaSentinel': claimedViaSentinel,
+        'addedAt': addedAt?.toIso8601String(),
+      };
+
+  factory LibraryGame.fromJson(Map<String, dynamic> json) {
+    return LibraryGame(
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? 'Unknown Game',
+      store: StorePlatform.values.firstWhere(
+        (e) => e.name == json['store'],
+        orElse: () => StorePlatform.steam,
+      ),
+      steamAppId: json['steamAppId']?.toString(),
+      epicNamespace: json['epicNamespace']?.toString(),
+      epicCatalogId: json['epicCatalogId']?.toString(),
+      imageUrl: json['imageUrl']?.toString() ?? '',
+      headerUrl: json['headerUrl']?.toString() ?? '',
+      playtimeMinutes: (json['playtimeMinutes'] as num?)?.toInt() ?? 0,
+      subtitle: json['subtitle']?.toString() ?? '',
+      genres: (json['genres'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      storeUrl: json['storeUrl']?.toString() ?? '',
+      claimedViaSentinel: json['claimedViaSentinel'] == true,
+      addedAt: json['addedAt'] != null
+          ? DateTime.tryParse(json['addedAt'].toString())
+          : null,
+    );
+  }
+}
+
+class GameDeal {
+  final String dealId;
+  final String title;
+  final String storeName;
+  final String storeId;
+  final StorePlatform storePlatform;
+  final double salePrice;
+  final double normalPrice;
+  final int savingsPercent;
+  final double dealRating;
+  final int metacriticScore;
+  final String steamRatingText;
+  final int steamRatingPercent;
+  final String thumbUrl;
+  final String headerUrl;
+  final String dealUrl;
+  final String? steamAppId;
+  final String currencySymbol;
+
+  const GameDeal({
+    required this.dealId,
+    required this.title,
+    required this.storeName,
+    required this.storeId,
+    required this.storePlatform,
+    required this.salePrice,
+    required this.normalPrice,
+    required this.savingsPercent,
+    this.dealRating = 0,
+    this.metacriticScore = 0,
+    this.steamRatingText = '',
+    this.steamRatingPercent = 0,
+    required this.thumbUrl,
+    required this.headerUrl,
+    required this.dealUrl,
+    this.steamAppId,
+    this.currencySymbol = '\$',
+  });
+
+  bool get isFree => salePrice <= 0.001 && savingsPercent >= 100;
+
+  String get salePriceFormatted =>
+      isFree ? 'FREE' : '$currencySymbol${salePrice.toStringAsFixed(2)}';
+
+  String get normalPriceFormatted =>
+      '$currencySymbol${normalPrice.toStringAsFixed(2)}';
+
+  Map<String, dynamic> toJson() => {
+        'dealId': dealId,
+        'title': title,
+        'storeName': storeName,
+        'storeId': storeId,
+        'storePlatform': storePlatform.name,
+        'salePrice': salePrice,
+        'normalPrice': normalPrice,
+        'savingsPercent': savingsPercent,
+        'dealRating': dealRating,
+        'metacriticScore': metacriticScore,
+        'steamRatingText': steamRatingText,
+        'steamRatingPercent': steamRatingPercent,
+        'thumbUrl': thumbUrl,
+        'headerUrl': headerUrl,
+        'dealUrl': dealUrl,
+        'steamAppId': steamAppId,
+        'currencySymbol': currencySymbol,
+      };
+
+  factory GameDeal.fromJson(Map<String, dynamic> json) => GameDeal(
+        dealId: json['dealId']?.toString() ?? '',
+        title: json['title']?.toString() ?? 'Deal',
+        storeName: json['storeName']?.toString() ?? 'Store',
+        storeId: json['storeId']?.toString() ?? '',
+        storePlatform: StorePlatform.values.firstWhere(
+          (e) => e.name == json['storePlatform'],
+          orElse: () => StorePlatform.other,
+        ),
+        salePrice: (json['salePrice'] as num?)?.toDouble() ?? 0.0,
+        normalPrice: (json['normalPrice'] as num?)?.toDouble() ?? 0.0,
+        savingsPercent: (json['savingsPercent'] as num?)?.toInt() ?? 0,
+        dealRating: (json['dealRating'] as num?)?.toDouble() ?? 0.0,
+        metacriticScore: (json['metacriticScore'] as num?)?.toInt() ?? 0,
+        steamRatingText: json['steamRatingText']?.toString() ?? '',
+        steamRatingPercent: (json['steamRatingPercent'] as num?)?.toInt() ?? 0,
+        thumbUrl: json['thumbUrl']?.toString() ?? '',
+        headerUrl: json['headerUrl']?.toString() ?? '',
+        dealUrl: json['dealUrl']?.toString() ?? '',
+        steamAppId: json['steamAppId']?.toString(),
+        currencySymbol: json['currencySymbol']?.toString() ?? '\$',
+      );
+}
+
+enum DropClaimStatus {
+  available,
+  upcoming,
+  claiming,
+  claimed,
+  needsVerify,
+  alreadyOwned,
+}
+
+class FreeDropItem {
+  final String id;
+  final String title;
+  final StorePlatform store;
+  final String source;
+  final String imageUrl;
+  final String wideImageUrl;
+  final String worthText;
+  final double worthUsd;
+  final String description;
+  final String instructions;
+  final String claimUrl;
+  final String? steamAppId;
+  final String? steamSubId;
+  final String? epicOfferId;
+  final String? epicNamespace;
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final DropClaimStatus status;
+  final String statusNote;
+  final DateTime? claimedAt;
+  final bool selectedForQueue;
+
+  const FreeDropItem({
+    required this.id,
+    required this.title,
+    required this.store,
+    required this.source,
+    required this.imageUrl,
+    required this.wideImageUrl,
+    required this.worthText,
+    required this.worthUsd,
+    required this.description,
+    required this.instructions,
+    required this.claimUrl,
+    this.steamAppId,
+    this.steamSubId,
+    this.epicOfferId,
+    this.epicNamespace,
+    this.startDate,
+    this.endDate,
+    this.status = DropClaimStatus.available,
+    this.statusNote = '',
+    this.claimedAt,
+    this.selectedForQueue = true,
+  });
+
+  FreeDropItem copyWith({
+    DropClaimStatus? status,
+    String? statusNote,
+    DateTime? claimedAt,
+    String? steamSubId,
+    bool? selectedForQueue,
+  }) {
+    return FreeDropItem(
+      id: id,
+      title: title,
+      store: store,
+      source: source,
+      imageUrl: imageUrl,
+      wideImageUrl: wideImageUrl,
+      worthText: worthText,
+      worthUsd: worthUsd,
+      description: description,
+      instructions: instructions,
+      claimUrl: claimUrl,
+      steamAppId: steamAppId,
+      steamSubId: steamSubId ?? this.steamSubId,
+      epicOfferId: epicOfferId,
+      epicNamespace: epicNamespace,
+      startDate: startDate,
+      endDate: endDate,
+      status: status ?? this.status,
+      statusNote: statusNote ?? this.statusNote,
+      claimedAt: claimedAt ?? this.claimedAt,
+      selectedForQueue: selectedForQueue ?? this.selectedForQueue,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'store': store.name,
+        'source': source,
+        'imageUrl': imageUrl,
+        'wideImageUrl': wideImageUrl,
+        'worthText': worthText,
+        'worthUsd': worthUsd,
+        'description': description,
+        'instructions': instructions,
+        'claimUrl': claimUrl,
+        'steamAppId': steamAppId,
+        'steamSubId': steamSubId,
+        'epicOfferId': epicOfferId,
+        'epicNamespace': epicNamespace,
+        'startDate': startDate?.toIso8601String(),
+        'endDate': endDate?.toIso8601String(),
+        'status': status.name,
+        'statusNote': statusNote,
+        'claimedAt': claimedAt?.toIso8601String(),
+        'selectedForQueue': selectedForQueue,
+      };
+
+  factory FreeDropItem.fromJson(Map<String, dynamic> json) => FreeDropItem(
+        id: json['id']?.toString() ?? '',
+        title: json['title']?.toString() ?? 'Free Drop',
+        store: StorePlatform.values.firstWhere(
+          (e) => e.name == json['store'],
+          orElse: () => StorePlatform.epic,
+        ),
+        source: json['source']?.toString() ?? '',
+        imageUrl: json['imageUrl']?.toString() ?? '',
+        wideImageUrl: json['wideImageUrl']?.toString() ?? '',
+        worthText: json['worthText']?.toString() ?? 'FREE',
+        worthUsd: (json['worthUsd'] as num?)?.toDouble() ?? 0.0,
+        description: json['description']?.toString() ?? '',
+        instructions: json['instructions']?.toString() ?? '',
+        claimUrl: json['claimUrl']?.toString() ?? '',
+        steamAppId: json['steamAppId']?.toString(),
+        steamSubId: json['steamSubId']?.toString(),
+        epicOfferId: json['epicOfferId']?.toString(),
+        epicNamespace: json['epicNamespace']?.toString(),
+        startDate: json['startDate'] != null
+            ? DateTime.tryParse(json['startDate'].toString())
+            : null,
+        endDate: json['endDate'] != null
+            ? DateTime.tryParse(json['endDate'].toString())
+            : null,
+        status: DropClaimStatus.values.firstWhere(
+          (e) => e.name == json['status'],
+          orElse: () => DropClaimStatus.available,
+        ),
+        statusNote: json['statusNote']?.toString() ?? '',
+        claimedAt: json['claimedAt'] != null
+            ? DateTime.tryParse(json['claimedAt'].toString())
+            : null,
+        selectedForQueue: json['selectedForQueue'] != false,
+      );
+}
+
+class LinkedAccount {
+  final StorePlatform store;
+  final bool isConnected;
+  final String displayName;
+  final String accountId;
+  final String avatarUrl;
+  final int gameCount;
+  final DateTime? lastSyncedAt;
+  final String authMethod;
+  final String? steamApiKey;
+
+  const LinkedAccount({
+    required this.store,
+    this.isConnected = false,
+    this.displayName = '',
+    this.accountId = '',
+    this.avatarUrl = '',
+    this.gameCount = 0,
+    this.lastSyncedAt,
+    this.authMethod = 'WebView Session',
+    this.steamApiKey,
+  });
+
+  LinkedAccount copyWith({
+    bool? isConnected,
+    String? displayName,
+    String? accountId,
+    String? avatarUrl,
+    int? gameCount,
+    DateTime? lastSyncedAt,
+    String? authMethod,
+    String? steamApiKey,
+  }) {
+    return LinkedAccount(
+      store: store,
+      isConnected: isConnected ?? this.isConnected,
+      displayName: displayName ?? this.displayName,
+      accountId: accountId ?? this.accountId,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      gameCount: gameCount ?? this.gameCount,
+      lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      authMethod: authMethod ?? this.authMethod,
+      steamApiKey: steamApiKey ?? this.steamApiKey,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'store': store.name,
+        'isConnected': isConnected,
+        'displayName': displayName,
+        'accountId': accountId,
+        'avatarUrl': avatarUrl,
+        'gameCount': gameCount,
+        'lastSyncedAt': lastSyncedAt?.toIso8601String(),
+        'authMethod': authMethod,
+        'steamApiKey': steamApiKey,
+      };
+
+  factory LinkedAccount.fromJson(Map<String, dynamic> json) => LinkedAccount(
+        store: StorePlatform.values.firstWhere(
+          (e) => e.name == json['store'],
+          orElse: () => StorePlatform.steam,
+        ),
+        isConnected: json['isConnected'] == true,
+        displayName: json['displayName']?.toString() ?? '',
+        accountId: json['accountId']?.toString() ?? '',
+        avatarUrl: json['avatarUrl']?.toString() ?? '',
+        gameCount: (json['gameCount'] as num?)?.toInt() ?? 0,
+        lastSyncedAt: json['lastSyncedAt'] != null
+            ? DateTime.tryParse(json['lastSyncedAt'].toString())
+            : null,
+        authMethod: json['authMethod']?.toString() ?? 'WebView Session',
+        steamApiKey: json['steamApiKey']?.toString(),
+      );
+}
+
+class ClaimLogEntry {
+  final String id;
+  final String title;
+  final StorePlatform store;
+  final DateTime timestamp;
+  final String outcome; // claimed, queued, already_owned, needs_verify, error
+  final String message;
+  final double worthUsd;
+  final String url;
+
+  const ClaimLogEntry({
+    required this.id,
+    required this.title,
+    required this.store,
+    required this.timestamp,
+    required this.outcome,
+    required this.message,
+    this.worthUsd = 0.0,
+    this.url = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'store': store.name,
+        'timestamp': timestamp.toIso8601String(),
+        'outcome': outcome,
+        'message': message,
+        'worthUsd': worthUsd,
+        'url': url,
+      };
+
+  factory ClaimLogEntry.fromJson(Map<String, dynamic> json) => ClaimLogEntry(
+        id: json['id']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        store: StorePlatform.values.firstWhere(
+          (e) => e.name == json['store'],
+          orElse: () => StorePlatform.epic,
+        ),
+        timestamp: DateTime.tryParse(json['timestamp']?.toString() ?? '') ??
+            DateTime.now(),
+        outcome: json['outcome']?.toString() ?? 'claimed',
+        message: json['message']?.toString() ?? '',
+        worthUsd: (json['worthUsd'] as num?)?.toDouble() ?? 0.0,
+        url: json['url']?.toString() ?? '',
+      );
+
+  static String encodeList(List<ClaimLogEntry> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList());
+
+  static List<ClaimLogEntry> decodeList(String raw) {
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(ClaimLogEntry.fromJson)
+        .toList();
+  }
+}
+
+class SentinelSettings {
+  final bool sentinelEnabled;
+  final bool steamAutoClaim;
+  final bool epicAutoClaim;
+  final bool watchGogGiveaways;
+  final bool quietMode;
+  final bool fastAnimations;
+  final int checkIntervalMinutes;
+  final bool notifyOnNewFreeDrops;
+  final bool notifyOnDeepDeals;
+  final int minDealDiscountPercent;
+  final DateTime? lastBackgroundScanAt;
+
+  const SentinelSettings({
+    this.sentinelEnabled = true,
+    this.steamAutoClaim = true,
+    this.epicAutoClaim = true,
+    this.watchGogGiveaways = true,
+    this.quietMode = false,
+    this.fastAnimations = false,
+    this.checkIntervalMinutes = 30,
+    this.notifyOnNewFreeDrops = true,
+    this.notifyOnDeepDeals = true,
+    this.minDealDiscountPercent = 80,
+    this.lastBackgroundScanAt,
+  });
+
+  SentinelSettings copyWith({
+    bool? sentinelEnabled,
+    bool? steamAutoClaim,
+    bool? epicAutoClaim,
+    bool? watchGogGiveaways,
+    bool? quietMode,
+    bool? fastAnimations,
+    int? checkIntervalMinutes,
+    bool? notifyOnNewFreeDrops,
+    bool? notifyOnDeepDeals,
+    int? minDealDiscountPercent,
+    DateTime? lastBackgroundScanAt,
+  }) {
+    return SentinelSettings(
+      sentinelEnabled: sentinelEnabled ?? this.sentinelEnabled,
+      steamAutoClaim: steamAutoClaim ?? this.steamAutoClaim,
+      epicAutoClaim: epicAutoClaim ?? this.epicAutoClaim,
+      watchGogGiveaways: watchGogGiveaways ?? this.watchGogGiveaways,
+      quietMode: quietMode ?? this.quietMode,
+      fastAnimations: fastAnimations ?? this.fastAnimations,
+      checkIntervalMinutes: checkIntervalMinutes ?? this.checkIntervalMinutes,
+      notifyOnNewFreeDrops: notifyOnNewFreeDrops ?? this.notifyOnNewFreeDrops,
+      notifyOnDeepDeals: notifyOnDeepDeals ?? this.notifyOnDeepDeals,
+      minDealDiscountPercent:
+          minDealDiscountPercent ?? this.minDealDiscountPercent,
+      lastBackgroundScanAt: lastBackgroundScanAt ?? this.lastBackgroundScanAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'sentinelEnabled': sentinelEnabled,
+        'steamAutoClaim': steamAutoClaim,
+        'epicAutoClaim': epicAutoClaim,
+        'watchGogGiveaways': watchGogGiveaways,
+        'quietMode': quietMode,
+        'fastAnimations': fastAnimations,
+        'checkIntervalMinutes': checkIntervalMinutes,
+        'notifyOnNewFreeDrops': notifyOnNewFreeDrops,
+        'notifyOnDeepDeals': notifyOnDeepDeals,
+        'minDealDiscountPercent': minDealDiscountPercent,
+        'lastBackgroundScanAt': lastBackgroundScanAt?.toIso8601String(),
+      };
+
+  factory SentinelSettings.fromJson(Map<String, dynamic> json) =>
+      SentinelSettings(
+        sentinelEnabled: json['sentinelEnabled'] != false,
+        steamAutoClaim: json['steamAutoClaim'] != false,
+        epicAutoClaim: json['epicAutoClaim'] != false,
+        watchGogGiveaways: json['watchGogGiveaways'] != false,
+        quietMode: json['quietMode'] == true,
+        fastAnimations: json['fastAnimations'] == true,
+        checkIntervalMinutes:
+            (json['checkIntervalMinutes'] as num?)?.toInt() ?? 30,
+        notifyOnNewFreeDrops: json['notifyOnNewFreeDrops'] != false,
+        notifyOnDeepDeals: json['notifyOnDeepDeals'] != false,
+        minDealDiscountPercent:
+            (json['minDealDiscountPercent'] as num?)?.toInt() ?? 80,
+        lastBackgroundScanAt: json['lastBackgroundScanAt'] != null
+            ? DateTime.tryParse(json['lastBackgroundScanAt'].toString())
+            : null,
+      );
+}

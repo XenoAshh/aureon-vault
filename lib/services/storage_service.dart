@@ -1,0 +1,198 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/game_models.dart';
+
+class StorageService {
+  static const _kLibrary = 'aureon_library_v1';
+  static const _kDeals = 'aureon_deals_v1';
+  static const _kDrops = 'aureon_drops_v1';
+  static const _kSteamAccount = 'aureon_steam_account_v1';
+  static const _kEpicAccount = 'aureon_epic_account_v1';
+  static const _kClaimLogs = 'aureon_claim_logs_v1';
+  static const _kSettings = 'aureon_sentinel_settings_v1';
+  static const _kSteamCookies = 'aureon_steam_cookies_v1';
+  static const _kEpicCookies = 'aureon_epic_cookies_v1';
+  static const _kPermissionsHandled = 'aureon_perms_handled_v1';
+
+  Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+
+  Future<List<LibraryGame>> loadLibrary() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_kLibrary);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(LibraryGame.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveLibrary(List<LibraryGame> games) async {
+    final prefs = await _prefs;
+    await prefs.setString(
+      _kLibrary,
+      jsonEncode(games.map((g) => g.toJson()).toList()),
+    );
+  }
+
+  Future<List<GameDeal>> loadDeals() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_kDeals);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(GameDeal.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveDeals(List<GameDeal> deals) async {
+    final prefs = await _prefs;
+    await prefs.setString(
+      _kDeals,
+      jsonEncode(deals.take(120).map((d) => d.toJson()).toList()),
+    );
+  }
+
+  Future<List<FreeDropItem>> loadDrops() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_kDrops);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(FreeDropItem.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveDrops(List<FreeDropItem> drops) async {
+    final prefs = await _prefs;
+    await prefs.setString(
+      _kDrops,
+      jsonEncode(drops.map((d) => d.toJson()).toList()),
+    );
+  }
+
+  Future<LinkedAccount> loadAccount(StorePlatform store) async {
+    final prefs = await _prefs;
+    final key = store == StorePlatform.steam ? _kSteamAccount : _kEpicAccount;
+    final raw = prefs.getString(key);
+    if (raw == null || raw.isEmpty) return LinkedAccount(store: store);
+    try {
+      return LinkedAccount.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return LinkedAccount(store: store);
+    }
+  }
+
+  Future<void> saveAccount(LinkedAccount account) async {
+    final prefs = await _prefs;
+    final key = account.store == StorePlatform.steam
+        ? _kSteamAccount
+        : _kEpicAccount;
+    await prefs.setString(key, jsonEncode(account.toJson()));
+  }
+
+  Future<Map<String, String>> loadCookies(StorePlatform store) async {
+    final prefs = await _prefs;
+    final key = store == StorePlatform.steam ? _kSteamCookies : _kEpicCookies;
+    final raw = prefs.getString(key);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map((k, v) => MapEntry(k, v.toString()));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveCookies(
+      StorePlatform store, Map<String, String> cookies) async {
+    final prefs = await _prefs;
+    final key = store == StorePlatform.steam ? _kSteamCookies : _kEpicCookies;
+    await prefs.setString(key, jsonEncode(cookies));
+  }
+
+  Future<List<ClaimLogEntry>> loadClaimLogs() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_kClaimLogs);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return ClaimLogEntry.decodeList(raw);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveClaimLogs(List<ClaimLogEntry> logs) async {
+    final prefs = await _prefs;
+    await prefs.setString(
+      _kClaimLogs,
+      ClaimLogEntry.encodeList(logs.take(150).toList()),
+    );
+  }
+
+  Future<SentinelSettings> loadSettings() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_kSettings);
+    if (raw == null || raw.isEmpty) return const SentinelSettings();
+    try {
+      return SentinelSettings.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const SentinelSettings();
+    }
+  }
+
+  Future<void> saveSettings(SentinelSettings settings) async {
+    final prefs = await _prefs;
+    await prefs.setString(_kSettings, jsonEncode(settings.toJson()));
+  }
+
+  static const _kWatchlist = 'aureon_watchlist_v1';
+
+  Future<bool> hasHandledPermissions() async {
+    final prefs = await _prefs;
+    return prefs.getBool(_kPermissionsHandled) ?? false;
+  }
+
+  Future<void> setHandledPermissions(bool value) async {
+    final prefs = await _prefs;
+    await prefs.setBool(_kPermissionsHandled, value);
+  }
+
+  Future<List<GameDeal>> loadWatchlist() async {
+    final prefs = await _prefs;
+    final raw = prefs.getString(_kWatchlist);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(GameDeal.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveWatchlist(List<GameDeal> items) async {
+    final prefs = await _prefs;
+    await prefs.setString(
+      _kWatchlist,
+      jsonEncode(items.map((e) => e.toJson()).toList()),
+    );
+  }
+}
