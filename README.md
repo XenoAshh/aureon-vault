@@ -1,13 +1,34 @@
 # Aureon Vault
 
-**Unified Steam & Epic Games Library · Multi-Store Deep Discounts · 24/7 Background Auto-Claim Sentinel**
+**Unified Steam & Epic Games Launcher · 35+ Store Deep Discounts · 24/7 Background Free-Game Auto-Claimer (`Android APK` + `Windows .EXE`)**
 
-Aureon Vault is a cross-platform Flutter mobile & desktop app (`Android APK` + `Windows .exe`-ready source) designed with a dark obsidian & champagne-gold glossy UI.
+Download the latest compiled Android APKs and Windows PC executable from **[Releases (`v1.1.0`)](https://github.com/XenoAshh/aureon-vault/releases/tag/v1.1.0)**:
+- **`AureonVault-arm64.apk`** — Recommended for modern Android phones (`19.5 MB`)
+- **`AureonVault-universal.apk`** — All Android CPU architectures (`54.8 MB`)
+- **`AureonVault-Windows-x64.zip`** — Compiled Windows PC **`aureon_vault.exe`** (`12.9 MB`)
 
-## Key Features
-- **Unified Steam & Epic Games Library**: Sign in via in-app WebView (including QR / Steam Guard / 2FA) or SteamID64 / Steam Web API key to merge your Steam and Epic Games libraries with sort options and a Random Game Roulette picker.
-- **35+ Store Deep Discounts Scanner**: Live deal search across Steam, Epic Games Store, GOG, Fanatical, GreenManGaming, GamersGate, GameBillet, Humble Store, and more with Star Watchlist and 1-tap Copy Link.
-- **Background Auto-Claim Sentinel**: Native Android `ForegroundService` + `BootReceiver` polling Epic Official Promotions, Steam 100%-Off Specials, and GamerPower giveaways with Sleep Quiet Mode and automatic Steam free-license claiming.
+---
+
+## How Each Section Works
+
+### 1. Library (Unified Steam + Epic Launcher Grid)
+- **Account Sign-In**: Tap the top-left menu (`≡`) to sign into **Steam** (supports password, Steam Guard, and QR login) and **Epic Games** inside a secure in-app browser, or link Steam manually via SteamID64 / Vanity URL.
+- **Mixed Cover-Art Grid**: Displays your Steam and Epic Games together in a clean portrait box-art launcher layout with automatic fallback artwork resolution so missing covers populate cleanly.
+- **Windows PC Local Sync (`.exe`)**: On Windows, Aureon Vault automatically scans your Steam Registry & `libraryfolders.vdf` (`appmanifest_*.acf` across all drives) plus `C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item` to import every game installed on your PC with 1-click **`▶ Play`** launch.
+- **Extra Tools**: Sort by Installed & Playtime / A→Z / Store, or tap the **dice icon** for Random Game Roulette.
+
+### 2. Deals (35+ Online Storefront Scanner & Watchlist)
+- **Multi-Store Search**: Queries **35+ PC game stores** simultaneously (Steam, Epic Games Store, GOG, Fanatical, GreenManGaming, GamersGate, GameBillet, Humble, etc.) via CheapShark, GOG Catalog, and Steam Specials.
+- **Deep Discount Filters**: Switch between `75%+ Off`, `90%+ Off`, `100% Free`, `All Sales`, individual store chips, or sort by `% Off`, `Lowest Price`, `Deal Rating`, or `Metacritic`.
+- **Star Watchlist & Copy Link**: Tap the star on any deal to pin it to your **Watchlist**, or copy the direct store link from the game detail view.
+
+### 3. Auto-Claim Vault (Free Games Sentinel & Claim Portals)
+- **Live Full-Game Scanning**: Automatically refreshes when opened or resumed, polling Epic Official Free Promotions, Steam 100%-Off full games (`category1=998`), and GamerPower giveaways—and automatically drops expired promos when they are no longer free.
+- **Strict No-Packs & No-AI Filters**: Rejects starter packs, DLCs, soundtracks, mobile-only promos, Steam AI-disclosure titles, and comic/visual-novel slop (toggleable in Settings, plus `✕` to dismiss any drop).
+- **Steam Auto-Claim & Multi-Website Portals**: Automatically claims eligible Steam free licenses using your authenticated session, and includes **Claim Website Logins** (`Steam`, `Epic Games`, `GOG.com`, `Humble Bundle`, `Itch.io`, `Fanatical`, `Prime Gaming`) so `Claim / Confirm` opens already signed into your own account.
+- **24/7 Background Sentinel (Android)**: Runs as a `START_STICKY` foreground service (`BootReceiver` auto-restart on reboot) with **zero notification spam** (alerts default off or at most 1 coalesced summary notification).
+
+---
 
 ## Building From Source
 - **Android APK**:
@@ -16,4 +37,4 @@ Aureon Vault is a cross-platform Flutter mobile & desktop app (`Android APK` + `
   flutter build apk --release --split-per-abi
   ```
 - **Windows PC `.exe`**:
-  See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md) or trigger the included [GitHub Actions workflow](.github/workflows/build.yml).
+  See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md) or GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)).
