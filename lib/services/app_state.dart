@@ -48,6 +48,7 @@ class AppState extends ChangeNotifier {
   List<ClaimLogEntry> _claimLogs = [];
 
   Set<String> _linkedPortals = {};
+  final Map<String, Map<String, String>> _portalCookies = {};
   Set<String> _ignoredDropIds = {};
   final Set<String> _claimingDropIds = {};
   final Set<String> _notifiedDropIds = {};
@@ -94,6 +95,8 @@ class AppState extends ChangeNotifier {
   LinkedAccount get epicAccount => _epicAccount;
   SentinelSettings get settings => _settings;
   Set<String> get linkedPortals => _linkedPortals;
+  Map<String, String> portalCookiesFor(String portalId) =>
+      _portalCookies[portalId] ?? const {};
 
   bool get initializing => _initializing;
   bool get syncingLibrary => _syncingLibrary;
@@ -111,12 +114,22 @@ class AppState extends ChangeNotifier {
   bool get hasEpicSession =>
       _epicAccount.isConnected ||
       _epicCookies.isNotEmpty ||
-      _linkedPortals.contains('epic');
+      _linkedPortals.contains('epic') ||
+      (_portalCookies['epic']?.isNotEmpty ?? false);
   bool isPortalLinked(String portalId) {
-    if (portalId == 'steam') return _steamAccount.isConnected || hasSteamCookies;
+    if (portalId == 'steam') {
+      return _steamAccount.isConnected ||
+          hasSteamCookies ||
+          _linkedPortals.contains('steam') ||
+          (_portalCookies['steam']?['steamLoginSecure']?.isNotEmpty ?? false);
+    }
     if (portalId == 'epic') return hasEpicSession;
-    return _linkedPortals.contains(portalId);
+    return _linkedPortals.contains(portalId) ||
+        (_portalCookies[portalId]?.isNotEmpty ?? false);
   }
+
+  int get linkedPortalCount =>
+      ClaimPortalSite.allPortals.where((s) => isPortalLinked(s.id)).length;
 
   String get librarySearch => _librarySearch;
   LibraryFilter get libraryFilter => _libraryFilter;
@@ -252,9 +265,17 @@ class AppState extends ChangeNotifier {
     _claimLogs = await _storage.loadClaimLogs();
     _settings = await _storage.loadSettings();
     _linkedPortals = await _storage.loadLinkedPortals();
+    _portalCookies.clear();
+    for (final site in ClaimPortalSite.allPortals) {
+      final saved = await _storage.loadPortalCookies(site.id);
+      if (saved.isNotEmpty) {
+        _portalCookies[site.id] = saved;
+      }
+    }
     _ignoredDropIds = await _storage.loadIgnoredDropIds();
 
     if (startBackgroundTasks) {
+      await _reconcilePortalCookies();
       final nativeLogs = await _bridge.pullNativeClaimLogs();
       if (nativeLogs.isNotEmpty) {
         final existingIds = _claimLogs.map((e) => e.id).toSet();
@@ -416,14 +437,208 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  Future<void> markPortalLinked(String portalId, bool linked) async {
+  Future<void> markPortalLinked(
+    String portalId,
+    bool linked, {
+    Map<String, String>? cookies,
+  }) async {
     if (linked) {
       _linkedPortals.add(portalId);
+      if (cookies != null && cookies.isNotEmpty) {
+        _portalCookies[portalId] = cookies;
+        await _storage.savePortalCookies(portalId, cookies);
+        if (portalId == 'steam' &&
+            (cookies['steamLoginSecure']?.isNotEmpty ?? false)) {
+          _steamCookies = cookies;
+          await _storage.saveCookies(StorePlatform.steam, cookies);
+          if (!_steamAccount.isConnected) {
+            final steamId =
+                _steam.extractSteamId64FromCookie(cookies['steamLoginSecure']) ??
+                    '';
+            _steamAccount = _steamAccount.copyWith(
+              isConnected: true,
+              displayName: 'Steam Account Linked',
+              accountId: steamId,
+              authMethod: 'Authenticated WebView',
+            );
+            await _storage.saveAccount(_steamAccount);
+          }
+          await _syncToNativeBridge();
+        } else if (portalId == 'epic') {
+          _epicCookies = cookies;
+          await _storage.saveCookies(StorePlatform.epic, cookies);
+          if (!_epicAccount.isConnected) {
+            _epicAccount = _epicAccount.copyWith(
+              isConnected: true,
+              displayName: 'Epic Games Linked',
+              authMethod: 'Authenticated WebView',
+            );
+            await _storage.saveAccount(_epicAccount);
+          }
+          await _syncToNativeBridge();
+        }
+      }
+      await _bridge.flushWebViewCookies();
     } else {
       _linkedPortals.remove(portalId);
+      _portalCookies.remove(portalId);
+      await _storage.savePortalCookies(portalId, {});
+      final site = ClaimPortalSite.byId(portalId);
+      if (site != null) {
+        await _bridge.clearWebViewCookiesForUrls(site.effectiveCookieUrls);
+      }
+      if (portalId == 'steam') {
+        _steamCookies = {};
+        await _storage.saveCookies(StorePlatform.steam, {});
+        _steamAccount = const LinkedAccount(store: StorePlatform.steam);
+        await _storage.saveAccount(_steamAccount);
+      } else if (portalId == 'epic') {
+        _epicCookies = {};
+        await _storage.saveCookies(StorePlatform.epic, {});
+        _epicAccount = const LinkedAccount(store: StorePlatform.epic);
+        await _storage.saveAccount(_epicAccount);
+      }
     }
     await _storage.saveLinkedPortals(_linkedPortals);
     notifyListeners();
+  }
+
+  static bool looksLikeAuthenticatedCookies(
+    String portalId,
+    Map<String, String> cookies,
+  ) {
+    if (cookies.isEmpty) return false;
+    switch (portalId) {
+      case 'steam':
+        return cookies['steamLoginSecure']?.isNotEmpty ?? false;
+      case 'epic':
+        return cookies.containsKey('EPIC_BEARER_TOKEN') ||
+            cookies.containsKey('EPIC_SSO') ||
+            cookies.containsKey('EPIC_SSO_RM') ||
+            cookies.containsKey('EPIC_SESSION_AP') ||
+            cookies.keys.any((k) =>
+                k.toUpperCase().startsWith('EPIC_') &&
+                k.toUpperCase().contains('SESSION'));
+      case 'gog':
+        return cookies.containsKey('gog-al') ||
+            cookies.containsKey('STARSHIP') ||
+            cookies.keys.any((k) => k.startsWith('gog-'));
+      case 'humble':
+        return cookies.containsKey('_simpleauth_sess');
+      case 'itch':
+        return cookies.containsKey('itchio') ||
+            cookies.containsKey('itchio_token');
+      case 'fanatical':
+        return cookies.containsKey('fanatical-session') ||
+            cookies.containsKey('auth.token') ||
+            cookies.containsKey('connect.sid');
+      case 'prime':
+        return cookies.containsKey('session-id') &&
+            (cookies.containsKey('at-main') ||
+                cookies.containsKey('x-main') ||
+                cookies.containsKey('ubid-main'));
+      default:
+        return cookies.isNotEmpty;
+    }
+  }
+
+  Future<void> restoreCookiesForPortal(ClaimPortalSite site) async {
+    Map<String, String> cookies = _portalCookies[site.id] ?? {};
+    if (site.id == 'steam' && cookies.isEmpty) cookies = _steamCookies;
+    if (site.id == 'epic' && cookies.isEmpty) cookies = _epicCookies;
+    if (cookies.isEmpty) return;
+
+    final live = await _bridge.getWebViewCookiesForUrls(site.effectiveCookieUrls);
+    if (!looksLikeAuthenticatedCookies(site.id, live) && live.isEmpty) {
+      await _bridge.setWebViewCookiesForUrls(site.effectiveCookieUrls, cookies);
+    }
+  }
+
+  Future<void> _reconcilePortalCookies() async {
+    if (!_bridge.isAndroid) return;
+    bool portalsChanged = false;
+
+    for (final site in ClaimPortalSite.allPortals) {
+      final live =
+          await _bridge.getWebViewCookiesForUrls(site.effectiveCookieUrls);
+      final saved = _portalCookies[site.id] ??
+          (site.id == 'steam'
+              ? _steamCookies
+              : (site.id == 'epic' ? _epicCookies : {}));
+
+      if (looksLikeAuthenticatedCookies(site.id, live)) {
+        _portalCookies[site.id] = live;
+        await _storage.savePortalCookies(site.id, live);
+        if (!_linkedPortals.contains(site.id)) {
+          _linkedPortals.add(site.id);
+          portalsChanged = true;
+        }
+        if (site.id == 'steam') {
+          _steamCookies = live;
+          await _storage.saveCookies(StorePlatform.steam, live);
+        } else if (site.id == 'epic') {
+          _epicCookies = live;
+          await _storage.saveCookies(StorePlatform.epic, live);
+        }
+      } else if (_linkedPortals.contains(site.id) &&
+          live.isNotEmpty &&
+          saved.isEmpty) {
+        _portalCookies[site.id] = live;
+        await _storage.savePortalCookies(site.id, live);
+      } else if (saved.isNotEmpty && live.isEmpty) {
+        await _bridge.setWebViewCookiesForUrls(site.effectiveCookieUrls, saved);
+        if (!_linkedPortals.contains(site.id) &&
+            looksLikeAuthenticatedCookies(site.id, saved)) {
+          _linkedPortals.add(site.id);
+          portalsChanged = true;
+        }
+      }
+    }
+
+    if (portalsChanged) {
+      await _storage.saveLinkedPortals(_linkedPortals);
+    }
+    await _bridge.flushWebViewCookies();
+  }
+
+  Future<String> exportVaultBackup() => _storage.exportVaultBackupJson();
+
+  Future<bool> importVaultBackup(String rawJson) async {
+    final ok = await _storage.importVaultBackupJson(rawJson);
+    if (!ok) return false;
+    _steamAccount = await _storage.loadAccount(StorePlatform.steam);
+    _epicAccount = await _storage.loadAccount(StorePlatform.epic);
+    _steamCookies = await _storage.loadCookies(StorePlatform.steam);
+    _epicCookies = await _storage.loadCookies(StorePlatform.epic);
+    _linkedPortals = await _storage.loadLinkedPortals();
+    _portalCookies.clear();
+    for (final site in ClaimPortalSite.allPortals) {
+      final saved = await _storage.loadPortalCookies(site.id);
+      if (saved.isNotEmpty) {
+        _portalCookies[site.id] = saved;
+        await _bridge.setWebViewCookiesForUrls(site.effectiveCookieUrls, saved);
+      }
+    }
+    if (_steamCookies.isNotEmpty) {
+      await _bridge.setWebViewCookiesForUrls(
+        ClaimPortalSite.byId('steam')!.effectiveCookieUrls,
+        _steamCookies,
+      );
+    }
+    if (_epicCookies.isNotEmpty) {
+      await _bridge.setWebViewCookiesForUrls(
+        ClaimPortalSite.byId('epic')!.effectiveCookieUrls,
+        _epicCookies,
+      );
+    }
+    _settings = await _storage.loadSettings();
+    _watchlist = await _storage.loadWatchlist();
+    _ignoredDropIds = await _storage.loadIgnoredDropIds();
+    final lib = await _storage.loadLibrary();
+    if (lib.isNotEmpty) _library = lib;
+    await _syncToNativeBridge();
+    notifyListeners();
+    return true;
   }
 
   /// Windows PC (.exe): scans locally downloaded Steam & Epic Games folders and merges them in!
@@ -571,7 +786,12 @@ class AppState extends ChangeNotifier {
       );
       await _storage.saveAccount(_steamAccount);
       _linkedPortals.add('steam');
+      if (cookies.isNotEmpty) {
+        _portalCookies['steam'] = cookies;
+        await _storage.savePortalCookies('steam', cookies);
+      }
       await _storage.saveLinkedPortals(_linkedPortals);
+      await _bridge.flushWebViewCookies();
       await _syncToNativeBridge();
     } finally {
       _syncingLibrary = false;
@@ -663,7 +883,12 @@ class AppState extends ChangeNotifier {
       );
       await _storage.saveAccount(_epicAccount);
       _linkedPortals.add('epic');
+      if (cookies.isNotEmpty) {
+        _portalCookies['epic'] = cookies;
+        await _storage.savePortalCookies('epic', cookies);
+      }
       await _storage.saveLinkedPortals(_linkedPortals);
+      await _bridge.flushWebViewCookies();
       await _syncToNativeBridge();
     } finally {
       _syncingLibrary = false;
@@ -676,7 +901,12 @@ class AppState extends ChangeNotifier {
   Future<void> disconnectAccount(StorePlatform store) async {
     if (store == StorePlatform.steam) {
       _steamCookies = {};
+      _portalCookies.remove('steam');
       await _storage.saveCookies(StorePlatform.steam, {});
+      await _storage.savePortalCookies('steam', {});
+      await _bridge.clearWebViewCookiesForUrls(
+        ClaimPortalSite.byId('steam')!.effectiveCookieUrls,
+      );
       _steamAccount = const LinkedAccount(store: StorePlatform.steam);
       await _storage.saveAccount(_steamAccount);
       _linkedPortals.remove('steam');
@@ -684,7 +914,12 @@ class AppState extends ChangeNotifier {
           (g) => g.store == StorePlatform.steam && !g.installedOnPc);
     } else if (store == StorePlatform.epic) {
       _epicCookies = {};
+      _portalCookies.remove('epic');
       await _storage.saveCookies(StorePlatform.epic, {});
+      await _storage.savePortalCookies('epic', {});
+      await _bridge.clearWebViewCookiesForUrls(
+        ClaimPortalSite.byId('epic')!.effectiveCookieUrls,
+      );
       _epicAccount = const LinkedAccount(store: StorePlatform.epic);
       await _storage.saveAccount(_epicAccount);
       _linkedPortals.remove('epic');

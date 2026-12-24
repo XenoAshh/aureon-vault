@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
         intent?.getStringExtra(AureonSentinelService.EXTRA_OPEN_URL)?.let {
             pendingOpenUrl = it
         }
+        CookieManager.getInstance().setAcceptCookie(true)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -162,20 +163,92 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "getWebViewCookies" -> {
-                        val url = call.argument<String>("url") ?: ""
-                        val cookieStr = CookieManager.getInstance().getCookie(url) ?: ""
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        val urlsArg = call.argument<List<String>>("urls")
+                        val singleUrl = call.argument<String>("url")
+                        val urls = when {
+                            !urlsArg.isNullOrEmpty() -> urlsArg
+                            !singleUrl.isNullOrEmpty() -> listOf(singleUrl)
+                            else -> emptyList()
+                        }
                         val map = mutableMapOf<String, String>()
-                        if (cookieStr.isNotEmpty()) {
-                            cookieStr.split(";").forEach { part ->
-                                val idx = part.indexOf('=')
-                                if (idx > 0) {
-                                    val k = part.substring(0, idx).trim()
-                                    val v = part.substring(idx + 1).trim()
-                                    map[k] = v
+                        urls.forEach { url ->
+                            val cookieStr = cm.getCookie(url) ?: ""
+                            if (cookieStr.isNotEmpty()) {
+                                cookieStr.split(";").forEach { part ->
+                                    val idx = part.indexOf('=')
+                                    if (idx > 0) {
+                                        val k = part.substring(0, idx).trim()
+                                        val v = part.substring(idx + 1).trim()
+                                        if (k.isNotEmpty()) map[k] = v
+                                    }
                                 }
                             }
                         }
                         result.success(map)
+                    }
+
+                    "setWebViewCookies" -> {
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        val urlsArg = call.argument<List<String>>("urls")
+                        val singleUrl = call.argument<String>("url")
+                        val urls = when {
+                            !urlsArg.isNullOrEmpty() -> urlsArg
+                            !singleUrl.isNullOrEmpty() -> listOf(singleUrl)
+                            else -> emptyList()
+                        }
+                        val cookies = call.argument<Map<String, Any?>>("cookies") ?: emptyMap()
+                        if (urls.isNotEmpty() && cookies.isNotEmpty()) {
+                            urls.forEach { url ->
+                                val secureFlag = if (url.startsWith("https://")) "; Secure" else ""
+                                cookies.forEach { (k, v) ->
+                                    val valStr = v?.toString() ?: ""
+                                    if (k.isNotEmpty() && valStr.isNotEmpty()) {
+                                        cm.setCookie(url, "$k=$valStr; Path=/$secureFlag")
+                                    }
+                                }
+                            }
+                            cm.flush()
+                        }
+                        result.success(true)
+                    }
+
+                    "flushWebViewCookies" -> {
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.flush()
+                        result.success(true)
+                    }
+
+                    "clearWebViewCookies" -> {
+                        val cm = CookieManager.getInstance()
+                        val urlsArg = call.argument<List<String>>("urls")
+                        val singleUrl = call.argument<String>("url")
+                        val urls = when {
+                            !urlsArg.isNullOrEmpty() -> urlsArg
+                            !singleUrl.isNullOrEmpty() -> listOf(singleUrl)
+                            else -> emptyList()
+                        }
+                        if (urls.isEmpty()) {
+                            cm.removeAllCookies { cm.flush() }
+                        } else {
+                            urls.forEach { url ->
+                                val existing = cm.getCookie(url) ?: ""
+                                existing.split(";").forEach { part ->
+                                    val idx = part.indexOf('=')
+                                    if (idx > 0) {
+                                        val k = part.substring(0, idx).trim()
+                                        if (k.isNotEmpty()) {
+                                            cm.setCookie(url, "$k=; Max-Age=0; Path=/")
+                                        }
+                                    }
+                                }
+                            }
+                            cm.flush()
+                        }
+                        result.success(true)
                     }
 
                     else -> result.notImplemented()

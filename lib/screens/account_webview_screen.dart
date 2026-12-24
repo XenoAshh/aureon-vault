@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,7 @@ class AccountWebViewScreen extends StatefulWidget {
   final AppState appState;
   final FreeDropItem? dropToClaim;
   final ClaimPortalSite? portalSite;
+  final bool openGiveawaysFirst;
 
   const AccountWebViewScreen({
     super.key,
@@ -30,6 +32,7 @@ class AccountWebViewScreen extends StatefulWidget {
     required this.appState,
     this.dropToClaim,
     this.portalSite,
+    this.openGiveawaysFirst = true,
   });
 
   @override
@@ -44,6 +47,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   String _statusLabel = 'Initializing secure portal...';
   bool _extracting = false;
   bool _completed = false;
+  bool _sawAuthGate = false;
 
   bool get _supportsWebView =>
       !kIsWeb &&
@@ -53,11 +57,23 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   String get _initialUrl {
     switch (widget.mode) {
       case WebViewFlowMode.steamLogin:
+        if (widget.openGiveawaysFirst && widget.appState.hasSteamCookies) {
+          return 'https://steamcommunity.com/my/games/?tab=all';
+        }
         return 'https://store.steampowered.com/login/';
       case WebViewFlowMode.epicLogin:
+        if (widget.openGiveawaysFirst && widget.appState.hasEpicSession) {
+          return 'https://www.epicgames.com/account/personal';
+        }
         return 'https://www.epicgames.com/id/login?lang=en-US&redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Faccount%2Fpersonal';
       case WebViewFlowMode.portalLogin:
-        return widget.portalSite?.loginUrl ?? 'https://www.gog.com/en/account';
+        final site = widget.portalSite;
+        if (site == null) return 'https://www.gog.com/en/account';
+        if (widget.openGiveawaysFirst &&
+            widget.appState.isPortalLinked(site.id)) {
+          return site.giveawaysUrl;
+        }
+        return site.loginUrl;
       case WebViewFlowMode.guidedClaim:
         return widget.dropToClaim?.claimUrl ??
             'https://store.epicgames.com/en-US/free-games';
@@ -81,8 +97,39 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   void initState() {
     super.initState();
     if (_supportsWebView) {
-      _initWebView();
+      unawaited(_restoreAndInitWebView());
     }
+  }
+
+  ClaimPortalSite? get _activePortalSite {
+    if (widget.portalSite != null) return widget.portalSite;
+    if (widget.mode == WebViewFlowMode.steamLogin) {
+      return ClaimPortalSite.byId('steam');
+    }
+    if (widget.mode == WebViewFlowMode.epicLogin) {
+      return ClaimPortalSite.byId('epic');
+    }
+    if (widget.mode == WebViewFlowMode.guidedClaim &&
+        widget.dropToClaim != null) {
+      final lower = widget.dropToClaim!.claimUrl.toLowerCase();
+      for (final p in ClaimPortalSite.allPortals) {
+        final host = Uri.tryParse(p.domainCheck)?.host ?? '';
+        if (host.isNotEmpty && lower.contains(host.replaceFirst('www.', ''))) {
+          return p;
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _restoreAndInitWebView() async {
+    final site = _activePortalSite;
+    if (site != null) {
+      await widget.appState.restoreCookiesForPortal(site);
+    }
+    if (!mounted) return;
+    _initWebView();
+    setState(() {});
   }
 
   void _initWebView() {
@@ -95,6 +142,9 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
             if (mounted) setState(() => _progress = p / 100.0);
           },
           onPageStarted: (url) {
+            if (_isAuthGateUrl(url)) {
+              _sawAuthGate = true;
+            }
             if (mounted) {
               setState(() {
                 _currentUrl = url;
@@ -113,6 +163,17 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     _controller = controller;
   }
 
+  static bool _isAuthGateUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('/login') ||
+        lower.contains('/signin') ||
+        lower.contains('/sign-in') ||
+        lower.contains('/register') ||
+        lower.contains('ap/signin') ||
+        lower.contains('/id/login') ||
+        lower.contains('login.gog.com');
+  }
+
   String _friendlyStatusForUrl(String url) {
     if (widget.mode == WebViewFlowMode.steamLogin) {
       if (url.contains('/login')) return 'Sign in with Steam or QR Code';
@@ -125,17 +186,23 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       return 'Epic portal ready';
     }
     if (widget.mode == WebViewFlowMode.portalLogin) {
-      return 'Sign in or create account, then tap Save Session';
+      final site = widget.portalSite;
+      if (site != null && widget.appState.isPortalLinked(site.id)) {
+        return '${site.name} signed in ✓ — session saved';
+      }
+      return 'Sign in or register, then tap Save Session';
     }
     return 'Tap Get / Add to Account below, then Mark Claimed';
   }
 
   Future<void> _handlePageFinished(String url) async {
     if (_extracting || _completed) return;
+    unawaited(_bridge.flushWebViewCookies());
 
     if (widget.mode == WebViewFlowMode.steamLogin) {
+      final steamSite = ClaimPortalSite.byId('steam')!;
       final storeCookies =
-          await _bridge.getWebViewCookies('https://store.steampowered.com');
+          await _bridge.getWebViewCookiesForUrls(steamSite.effectiveCookieUrls);
       final hasAuth =
           (storeCookies['steamLoginSecure']?.isNotEmpty ?? false) &&
               (storeCookies['sessionid']?.isNotEmpty ?? false);
@@ -143,7 +210,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       if (hasAuth && !url.contains('/login')) {
         if (url.contains('steamcommunity.com') && url.contains('/games')) {
           await _extractSteamLibraryAndFinish();
-        } else if (url.contains('store.steampowered.com') &&
+        } else if ((url.contains('store.steampowered.com') ||
+                url.contains('steamcommunity.com')) &&
             !url.contains('/login')) {
           setState(() => _statusLabel = 'Syncing owned Steam games...');
           await _controller?.loadRequest(
@@ -158,12 +226,19 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       }
     } else if (widget.mode == WebViewFlowMode.portalLogin &&
         widget.portalSite != null) {
+      final site = widget.portalSite!;
       final cookies =
-          await _bridge.getWebViewCookies(widget.portalSite!.domainCheck);
-      if (cookies.isNotEmpty &&
-          !url.contains('/login') &&
-          !url.contains('/signin')) {
-        await widget.appState.markPortalLinked(widget.portalSite!.id, true);
+          await _bridge.getWebViewCookiesForUrls(site.effectiveCookieUrls);
+      final authenticated =
+          AppState.looksLikeAuthenticatedCookies(site.id, cookies) ||
+              (_sawAuthGate && !_isAuthGateUrl(url) && cookies.isNotEmpty);
+      if (authenticated) {
+        await widget.appState.markPortalLinked(site.id, true, cookies: cookies);
+        if (mounted) {
+          setState(() {
+            _statusLabel = '${site.name} signed in ✓ — session kept saved';
+          });
+        }
       }
     }
   }
@@ -383,111 +458,170 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: GlossyObsidianBackdrop(
-        child: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                child: Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () => Navigator.of(context).pop(false),
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AureonColors.obsidianElevated,
-                          border: Border.all(color: AureonColors.borderSubtle),
-                        ),
-                        child: const Icon(Icons.close_rounded,
-                            size: 18, color: AureonColors.ivoryText),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'Outfit',
-                              fontSize: 18,
-                              color: AureonColors.champagne,
-                            ),
-                          ),
-                          Text(
-                            _statusLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'PlusJakartaSans',
-                              fontSize: 11.5,
-                              color: AureonColors.warmGrey,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_supportsWebView &&
-                        (widget.mode == WebViewFlowMode.steamLogin ||
-                            widget.mode == WebViewFlowMode.epicLogin))
-                      GlossyFilterPill(
-                        label: _extracting ? 'Syncing...' : 'Sync Now',
-                        selected: true,
-                        onTap: () {
-                          if (_extracting) return;
-                          if (widget.mode == WebViewFlowMode.steamLogin) {
-                            _extractSteamLibraryAndFinish();
-                          } else {
-                            _extractEpicLibraryAndFinish();
-                          }
-                        },
-                      ),
-                    if (widget.mode == WebViewFlowMode.portalLogin &&
-                        widget.portalSite != null)
-                      GlossyFilterPill(
-                        label: 'Save Session',
-                        selected: true,
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          unawaited(_bridge.flushWebViewCookies());
+        }
+      },
+      child: Scaffold(
+        body: GlossyObsidianBackdrop(
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  child: Row(
+                    children: [
+                      GestureDetector(
                         onTap: () async {
-                          final messenger = ScaffoldMessenger.of(context);
                           final nav = Navigator.of(context);
-                          await widget.appState
-                              .markPortalLinked(widget.portalSite!.id, true);
-                          if (mounted) {
-                            messenger.showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '${widget.portalSite!.name} account session saved!',
+                          await _bridge.flushWebViewCookies();
+                          if (mounted) nav.pop(false);
+                        },
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AureonColors.obsidianElevated,
+                            border: Border.all(color: AureonColors.borderSubtle),
+                          ),
+                          child: const Icon(Icons.close_rounded,
+                              size: 18, color: AureonColors.ivoryText),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'Outfit',
+                                fontSize: 18,
+                                color: AureonColors.champagne,
+                              ),
+                            ),
+                            Text(
+                              _statusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 11.5,
+                                color: AureonColors.warmGrey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_supportsWebView &&
+                          (widget.mode == WebViewFlowMode.steamLogin ||
+                              widget.mode == WebViewFlowMode.epicLogin))
+                        GlossyFilterPill(
+                          label: _extracting ? 'Syncing...' : 'Sync Now',
+                          selected: true,
+                          onTap: () {
+                            if (_extracting) return;
+                            if (widget.mode == WebViewFlowMode.steamLogin) {
+                              _extractSteamLibraryAndFinish();
+                            } else {
+                              _extractEpicLibraryAndFinish();
+                            }
+                          },
+                        ),
+                      if (widget.mode == WebViewFlowMode.portalLogin &&
+                          widget.portalSite != null) ...[
+                        if (widget.appState.isPortalLinked(widget.portalSite!.id))
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: GestureDetector(
+                              onTap: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final nav = Navigator.of(context);
+                                await widget.appState.markPortalLinked(
+                                    widget.portalSite!.id, false);
+                                if (mounted) {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Signed out of ${widget.portalSite!.name}.',
+                                      ),
+                                    ),
+                                  );
+                                  nav.pop(false);
+                                }
+                              },
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AureonColors.obsidianElevated,
+                                  border: Border.all(
+                                      color: AureonColors.coralAlert
+                                          .withValues(alpha: 0.45)),
+                                ),
+                                child: const Icon(
+                                  Icons.logout_rounded,
+                                  size: 15,
+                                  color: AureonColors.coralAlert,
                                 ),
                               ),
+                            ),
+                          ),
+                        GlossyFilterPill(
+                          label: 'Save Session',
+                          selected: true,
+                          icon: Icons.check_rounded,
+                          onTap: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final nav = Navigator.of(context);
+                            final site = widget.portalSite!;
+                            final cookies =
+                                await _bridge.getWebViewCookiesForUrls(
+                                    site.effectiveCookieUrls);
+                            await _bridge.flushWebViewCookies();
+                            await widget.appState.markPortalLinked(
+                              site.id,
+                              true,
+                              cookies: cookies,
                             );
-                            nav.pop(true);
-                          }
-                        },
-                      ),
-                    if (widget.mode == WebViewFlowMode.guidedClaim &&
-                        widget.dropToClaim != null)
-                      GlossyFilterPill(
-                        label: 'Mark Claimed',
-                        selected: true,
-                        onTap: () async {
-                          await widget.appState
-                              .markEpicDropManuallyClaimed(widget.dropToClaim!);
-                          if (context.mounted) {
-                            Navigator.of(context).pop(true);
-                          }
-                        },
-                      ),
-                  ],
+                            if (mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    '${site.name} session saved ✓',
+                                  ),
+                                ),
+                              );
+                              nav.pop(true);
+                            }
+                          },
+                        ),
+                      ],
+                      if (widget.mode == WebViewFlowMode.guidedClaim &&
+                          widget.dropToClaim != null)
+                        GlossyFilterPill(
+                          label: 'Mark Claimed',
+                          selected: true,
+                          onTap: () async {
+                            await _bridge.flushWebViewCookies();
+                            await widget.appState
+                                .markEpicDropManuallyClaimed(widget.dropToClaim!);
+                            if (context.mounted) {
+                              Navigator.of(context).pop(true);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
                 ),
-              ),
               if (_progress > 0 && _progress < 1)
                 LinearProgressIndicator(
                   value: _progress,
@@ -540,6 +674,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

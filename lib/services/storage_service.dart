@@ -217,4 +217,126 @@ class StorageService {
     final prefs = await _prefs;
     await prefs.setStringList(_kIgnoredDrops, ids.toList());
   }
+
+  static const _kPortalCookiesPrefix = 'aureon_portal_cookies_v1_';
+
+  Future<Map<String, String>> loadPortalCookies(String portalId) async {
+    final prefs = await _prefs;
+    final raw = prefs.getString('$_kPortalCookiesPrefix$portalId');
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map((k, v) => MapEntry(k, v.toString()));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> savePortalCookies(
+      String portalId, Map<String, String> cookies) async {
+    final prefs = await _prefs;
+    await prefs.setString('$_kPortalCookiesPrefix$portalId', jsonEncode(cookies));
+  }
+
+  Future<String> exportVaultBackupJson() async {
+    final portalCookies = <String, Map<String, String>>{};
+    for (final site in ClaimPortalSite.allPortals) {
+      final c = await loadPortalCookies(site.id);
+      if (c.isNotEmpty) {
+        portalCookies[site.id] = c;
+      }
+    }
+    final payload = {
+      'format': 'aureon_vault_backup_v1',
+      'exportedAt': DateTime.now().toIso8601String(),
+      'steamAccount': (await loadAccount(StorePlatform.steam)).toJson(),
+      'epicAccount': (await loadAccount(StorePlatform.epic)).toJson(),
+      'steamCookies': await loadCookies(StorePlatform.steam),
+      'epicCookies': await loadCookies(StorePlatform.epic),
+      'linkedPortals': (await loadLinkedPortals()).toList(),
+      'portalCookies': portalCookies,
+      'settings': (await loadSettings()).toJson(),
+      'watchlist': (await loadWatchlist()).map((e) => e.toJson()).toList(),
+      'ignoredDrops': (await loadIgnoredDropIds()).toList(),
+      'library': (await loadLibrary()).map((e) => e.toJson()).toList(),
+    };
+    return jsonEncode(payload);
+  }
+
+  Future<bool> importVaultBackupJson(String rawJson) async {
+    try {
+      final decoded = jsonDecode(rawJson.trim());
+      if (decoded is! Map<String, dynamic>) return false;
+      if (decoded['format'] != 'aureon_vault_backup_v1') return false;
+
+      if (decoded['steamAccount'] is Map<String, dynamic>) {
+        await saveAccount(
+            LinkedAccount.fromJson(decoded['steamAccount'] as Map<String, dynamic>));
+      }
+      if (decoded['epicAccount'] is Map<String, dynamic>) {
+        await saveAccount(
+            LinkedAccount.fromJson(decoded['epicAccount'] as Map<String, dynamic>));
+      }
+      if (decoded['steamCookies'] is Map<String, dynamic>) {
+        final sc = (decoded['steamCookies'] as Map<String, dynamic>)
+            .map((k, v) => MapEntry(k, v.toString()));
+        await saveCookies(StorePlatform.steam, sc);
+      }
+      if (decoded['epicCookies'] is Map<String, dynamic>) {
+        final ec = (decoded['epicCookies'] as Map<String, dynamic>)
+            .map((k, v) => MapEntry(k, v.toString()));
+        await saveCookies(StorePlatform.epic, ec);
+      }
+      if (decoded['linkedPortals'] is List<dynamic>) {
+        await saveLinkedPortals(
+          (decoded['linkedPortals'] as List<dynamic>)
+              .map((e) => e.toString())
+              .toSet(),
+        );
+      }
+      if (decoded['portalCookies'] is Map<String, dynamic>) {
+        final pc = decoded['portalCookies'] as Map<String, dynamic>;
+        for (final entry in pc.entries) {
+          if (entry.value is Map<String, dynamic>) {
+            await savePortalCookies(
+              entry.key,
+              (entry.value as Map<String, dynamic>)
+                  .map((k, v) => MapEntry(k, v.toString())),
+            );
+          }
+        }
+      }
+      if (decoded['settings'] is Map<String, dynamic>) {
+        await saveSettings(
+            SentinelSettings.fromJson(decoded['settings'] as Map<String, dynamic>));
+      }
+      if (decoded['watchlist'] is List<dynamic>) {
+        await saveWatchlist(
+          (decoded['watchlist'] as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .map(GameDeal.fromJson)
+              .toList(),
+        );
+      }
+      if (decoded['ignoredDrops'] is List<dynamic>) {
+        await saveIgnoredDropIds(
+          (decoded['ignoredDrops'] as List<dynamic>)
+              .map((e) => e.toString())
+              .toSet(),
+        );
+      }
+      if (decoded['library'] is List<dynamic>) {
+        final incomingLib = (decoded['library'] as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(LibraryGame.fromJson)
+            .toList();
+        if (incomingLib.isNotEmpty) {
+          await saveLibrary(incomingLib);
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

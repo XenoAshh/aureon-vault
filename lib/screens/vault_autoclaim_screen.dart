@@ -12,6 +12,154 @@ class VaultAutoClaimScreen extends StatelessWidget {
 
   const VaultAutoClaimScreen({super.key, required this.appState});
 
+  void _openPortalWebView(
+    BuildContext context,
+    ClaimPortalSite site, {
+    required WebViewFlowMode mode,
+    required bool openGiveawaysFirst,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AccountWebViewScreen(
+          mode: mode,
+          appState: appState,
+          portalSite: site,
+          openGiveawaysFirst: openGiveawaysFirst,
+        ),
+      ),
+    );
+  }
+
+  void _onPortalChipTap(
+      BuildContext context, ClaimPortalSite site, bool linked) {
+    final authMode = site.id == 'steam'
+        ? WebViewFlowMode.steamLogin
+        : (site.id == 'epic'
+            ? WebViewFlowMode.epicLogin
+            : WebViewFlowMode.portalLogin);
+
+    if (!linked) {
+      _openPortalWebView(
+        context,
+        site,
+        mode: authMode,
+        openGiveawaysFirst: false,
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => Container(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 26),
+        decoration: const BoxDecoration(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1F1C19), Color(0xFF0C0B0A)],
+          ),
+          border: Border(
+            top: BorderSide(color: AureonColors.borderChampagne, width: 1),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AureonColors.emeraldClaim,
+                    ),
+                    child: const Icon(Icons.check_rounded,
+                        size: 16, color: AureonColors.obsidianDeep),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${site.name} — Logged In',
+                      style: const TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 18,
+                        color: AureonColors.ivoryText,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(sheetCtx).pop(),
+                    icon: const Icon(Icons.close_rounded,
+                        color: AureonColors.warmGrey),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Session cookies are stored securely so you stay signed in across app restarts and v1.2.0+ updates.',
+                style: TextStyle(fontSize: 12, color: AureonColors.warmGrey),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  GlossyFilterPill(
+                    label: 'Open Freebies Page',
+                    selected: true,
+                    icon: Icons.open_in_new_rounded,
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      _openPortalWebView(
+                        context,
+                        site,
+                        mode: WebViewFlowMode.portalLogin,
+                        openGiveawaysFirst: true,
+                      );
+                    },
+                  ),
+                  GlossyFilterPill(
+                    label: 'Re-Sync / Switch',
+                    selected: false,
+                    icon: Icons.sync_rounded,
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      _openPortalWebView(
+                        context,
+                        site,
+                        mode: authMode,
+                        openGiveawaysFirst: false,
+                      );
+                    },
+                  ),
+                  GlossyFilterPill(
+                    label: 'Sign Out',
+                    selected: false,
+                    icon: Icons.logout_rounded,
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      Navigator.of(sheetCtx).pop();
+                      await appState.markPortalLinked(site.id, false);
+                      messenger.showSnackBar(
+                        SnackBar(content: Text('Signed out of ${site.name}.')),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeDrops = appState.freeDrops
@@ -99,10 +247,10 @@ class VaultAutoClaimScreen extends StatelessWidget {
           const SizedBox(height: 16),
 
           // Multi-Website Claim Portals Login Strip
-          const Row(
+          Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
+              const Text(
                 'Claim Website Logins',
                 style: TextStyle(
                   fontFamily: 'Outfit',
@@ -110,11 +258,29 @@ class VaultAutoClaimScreen extends StatelessWidget {
                   color: AureonColors.champagneLight,
                 ),
               ),
-              Text(
-                'Tap to sign in / register',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: AureonColors.warmGrey,
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  color: appState.linkedPortalCount > 0
+                      ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
+                      : AureonColors.obsidianElevated,
+                  border: Border.all(
+                    color: appState.linkedPortalCount > 0
+                        ? AureonColors.emeraldClaim.withValues(alpha: 0.45)
+                        : AureonColors.borderSubtle,
+                  ),
+                ),
+                child: Text(
+                  '${appState.linkedPortalCount}/${ClaimPortalSite.allPortals.length} saved ✓',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: appState.linkedPortalCount > 0
+                        ? AureonColors.emeraldClaim
+                        : AureonColors.warmGrey,
+                  ),
                 ),
               ),
             ],
@@ -128,55 +294,52 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: GestureDetector(
-                    onTap: () {
-                      final mode = site.id == 'steam'
-                          ? WebViewFlowMode.steamLogin
-                          : (site.id == 'epic'
-                              ? WebViewFlowMode.epicLogin
-                              : WebViewFlowMode.portalLogin);
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => AccountWebViewScreen(
-                            mode: mode,
-                            appState: appState,
-                            portalSite: site,
-                          ),
-                        ),
-                      );
-                    },
+                    onTap: () => _onPortalChipTap(context, site, linked),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
                         color: linked
-                            ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
+                            ? AureonColors.emeraldClaim.withValues(alpha: 0.16)
                             : AureonColors.obsidianElevated,
                         border: Border.all(
                           color: linked
                               ? AureonColors.emeraldClaim
                               : AureonColors.borderSubtle,
-                          width: 0.85,
+                          width: linked ? 1.1 : 0.85,
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            linked
-                                ? Icons.verified_rounded
-                                : Icons.login_rounded,
-                            size: 14,
-                            color: linked
-                                ? AureonColors.emeraldClaim
-                                : AureonColors.champagne,
-                          ),
-                          const SizedBox(width: 6),
+                          if (linked)
+                            Container(
+                              width: 17,
+                              height: 17,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AureonColors.emeraldClaim,
+                              ),
+                              child: const Icon(
+                                Icons.check_rounded,
+                                size: 12,
+                                color: AureonColors.obsidianDeep,
+                              ),
+                            )
+                          else
+                            const Icon(
+                              Icons.login_rounded,
+                              size: 14,
+                              color: AureonColors.champagne,
+                            ),
+                          const SizedBox(width: 7),
                           Text(
                             site.name,
                             style: TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.w500,
+                              fontWeight:
+                                  linked ? FontWeight.w600 : FontWeight.w500,
                               color: linked
                                   ? AureonColors.emeraldClaim
                                   : AureonColors.ivoryText,

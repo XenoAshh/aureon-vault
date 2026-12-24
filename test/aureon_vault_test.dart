@@ -4,8 +4,8 @@ import 'package:aureon_vault/services/app_state.dart';
 import 'package:aureon_vault/services/content_filter_service.dart';
 import 'package:aureon_vault/services/epic_service.dart';
 import 'package:aureon_vault/services/steam_service.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -121,6 +121,8 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'aureon_perms_handled_v1': true,
+      'aureon_linked_portals_v1': ['gog'],
+      'aureon_portal_cookies_v1_gog': '{"gog-al":"saved_cookie_val"}',
       'aureon_library_v1': '''[
         {
           "id": "steam_1086940",
@@ -184,7 +186,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Vault'), findsOneWidget);
     expect(find.text('Claim Website Logins'), findsOneWidget);
+    expect(find.text('1/7 saved ✓'), findsOneWidget);
     expect(find.text('GOG.com'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Icon && w.icon == Icons.check_rounded && w.size == 12,
+      ),
+      findsOneWidget,
+    );
 
     await tester.scrollUntilVisible(
       find.text('Claim All Free Now'),
@@ -197,6 +206,49 @@ void main() {
     );
     expect(find.text('Claim All Free Now'), findsOneWidget);
 
+    state.dispose();
+  });
+
+  test('Vault session backup/restore preserves portal logins and cookies',
+      () async {
+    SharedPreferences.setMockInitialValues({'aureon_perms_handled_v1': true});
+    final state = AppState();
+    await state.initialize(startBackgroundTasks: false);
+
+    await state.markPortalLinked(
+      'gog',
+      true,
+      cookies: {'gog-al': 'gog_auth_token_123'},
+    );
+    await state.markPortalLinked(
+      'humble',
+      true,
+      cookies: {'_simpleauth_sess': 'humble_sess_abc'},
+    );
+
+    expect(state.isPortalLinked('gog'), isTrue);
+    expect(state.isPortalLinked('humble'), isTrue);
+    expect(state.linkedPortalCount, 2);
+    expect(
+      AppState.looksLikeAuthenticatedCookies(
+          'steam', {'steamLoginSecure': '76561198012345678||jwt'}),
+      isTrue,
+    );
+
+    final backupJson = await state.exportVaultBackup();
+    await state.markPortalLinked('gog', false);
+    await state.markPortalLinked('humble', false);
+    expect(state.linkedPortalCount, 0);
+
+    final restored = await state.importVaultBackup(backupJson);
+    expect(restored, isTrue);
+    expect(state.isPortalLinked('gog'), isTrue);
+    expect(state.isPortalLinked('humble'), isTrue);
+    expect(state.portalCookiesFor('gog')['gog-al'], 'gog_auth_token_123');
+    expect(
+      state.portalCookiesFor('humble')['_simpleauth_sess'],
+      'humble_sess_abc',
+    );
     state.dispose();
   });
 }

@@ -23,6 +23,18 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test
+      - name: Configure persistent release signing
+        env:
+          AUREON_KEYSTORE_B64: ${{ secrets.AUREON_KEYSTORE_B64 }}
+          AUREON_KEYSTORE_PASS: ${{ secrets.AUREON_KEYSTORE_PASS }}
+          AUREON_KEY_ALIAS: ${{ secrets.AUREON_KEY_ALIAS }}
+          AUREON_KEY_PASS: ${{ secrets.AUREON_KEY_PASS }}
+        run: |
+          if [ -n "$AUREON_KEYSTORE_B64" ]; then
+            printf '%s' "$AUREON_KEYSTORE_B64" | base64 --decode > android/aureon-release.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=../aureon-release.jks\n' \
+              "$AUREON_KEYSTORE_PASS" "$AUREON_KEY_PASS" "$AUREON_KEY_ALIAS" > android/key.properties
+          fi
       - run: flutter build apk --release --split-per-abi
       - run: flutter build apk --release
       - name: Stage APK release assets
@@ -67,15 +79,15 @@ jobs:
           merge-multiple: true
       - name: List staged release assets
         run: ls -lh release-assets/
-      - name: Create or update GitHub Release v1.1.0
+      - name: Create or update GitHub Release v1.2.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.1.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.1.0 release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view v1.2.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.2.0 release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create v1.1.0 release-assets/* \
+            gh release create v1.2.0 release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Aureon Vault v1.1.0" \
-              --notes "Yellow-black faceted crystal icon, true Launcher box-art grid (with Windows PC local Steam & Epic installed game sync + direct Play), strict no-packs/no-AI filters, multi-website Claim Portals, zero notification spam, and fixed 1-Tap Confirm. Download **AureonVault-arm64.apk** for modern Android phones, **AureonVault-universal.apk** for all Android devices, or **AureonVault-Windows-x64.zip** (aureon_vault.exe) for PC."
+              --title "Aureon Vault v1.2.0" \
+              --notes "Persistent Android release signing (in-place updates without losing logins from v1.2.0+), emerald checkmark (✓) badges in front of logged-in claim websites, automatic WebView & portal cookie flush/restore across restarts, and portable Vault Session Backup/Restore in Accounts Hub. Download **AureonVault-arm64.apk** for modern Android phones, **AureonVault-universal.apk** for all Android devices, or **AureonVault-Windows-x64.zip** (aureon_vault.exe) for PC."
           fi

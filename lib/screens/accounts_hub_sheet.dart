@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
@@ -157,15 +158,38 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      steam.isConnected
-                                          ? steam.displayName
-                                          : 'Steam Account',
-                                      style: const TextStyle(
-                                        fontFamily: 'Outfit',
-                                        fontSize: 17,
-                                        color: AureonColors.ivoryText,
-                                      ),
+                                    Row(
+                                      children: [
+                                        if (steam.isConnected) ...[
+                                          Container(
+                                            width: 17,
+                                            height: 17,
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: AureonColors.emeraldClaim,
+                                            ),
+                                            child: const Icon(
+                                              Icons.check_rounded,
+                                              size: 12,
+                                              color: AureonColors.obsidianDeep,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 7),
+                                        ],
+                                        Flexible(
+                                          child: Text(
+                                            steam.isConnected
+                                                ? steam.displayName
+                                                : 'Steam Account',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontFamily: 'Outfit',
+                                              fontSize: 17,
+                                              color: AureonColors.ivoryText,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                     Text(
                                       steam.isConnected
@@ -304,15 +328,38 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      epic.isConnected
-                                          ? epic.displayName
-                                          : 'Epic Games Account',
-                                      style: const TextStyle(
-                                        fontFamily: 'Outfit',
-                                        fontSize: 17,
-                                        color: AureonColors.ivoryText,
-                                      ),
+                                    Row(
+                                      children: [
+                                        if (epic.isConnected) ...[
+                                          Container(
+                                            width: 17,
+                                            height: 17,
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: AureonColors.emeraldClaim,
+                                            ),
+                                            child: const Icon(
+                                              Icons.check_rounded,
+                                              size: 12,
+                                              color: AureonColors.obsidianDeep,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 7),
+                                        ],
+                                        Flexible(
+                                          child: Text(
+                                            epic.isConnected
+                                                ? epic.displayName
+                                                : 'Epic Games Account',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontFamily: 'Outfit',
+                                              fontSize: 17,
+                                              color: AureonColors.ivoryText,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                     Text(
                                       epic.isConnected
@@ -480,6 +527,87 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                     ),
                     const SizedBox(height: 12),
 
+                    // Saved Website Sessions & Portable Backup
+                    GlossyGlassCard(
+                      borderRadius: 22,
+                      padding: const EdgeInsets.all(15),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.key_rounded,
+                                  color: AureonColors.emeraldClaim, size: 19),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'Saved Logins & Update Backup',
+                                  style: TextStyle(
+                                    fontFamily: 'Outfit',
+                                    fontSize: 16,
+                                    color: AureonColors.ivoryText,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${widget.appState.linkedPortalCount}/${ClaimPortalSite.allPortals.length} ✓',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AureonColors.emeraldClaim,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'All APK updates from v1.2.0+ keep your Steam, Epic & claim website logins automatically. Moving phones or transferring sessions? Copy or paste your backup key:',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AureonColors.warmGrey,
+                              height: 1.35,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              GlossyFilterPill(
+                                label: 'Copy Session Backup',
+                                selected: true,
+                                icon: Icons.copy_rounded,
+                                onTap: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  final payload = await widget.appState
+                                      .exportVaultBackup();
+                                  await Clipboard.setData(
+                                      ClipboardData(text: payload));
+                                  if (mounted) {
+                                    messenger.showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Session & cookies backup copied! Keep it safe or paste after reinstall.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                              GlossyFilterPill(
+                                label: 'Restore Backup',
+                                selected: false,
+                                icon: Icons.download_done_rounded,
+                                onTap: () => _showRestoreDialog(context),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
                     // Windows PC .EXE Build Info
                     const GlossyGlassCard(
                       borderRadius: 22,
@@ -510,6 +638,80 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
         },
       ),
     );
+  }
+
+  Future<void> _showRestoreDialog(BuildContext sheetContext) async {
+    final ctrl = TextEditingController();
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    if (clip?.text != null &&
+        clip!.text!.contains('aureon_vault_backup_v1')) {
+      ctrl.text = clip.text!;
+    }
+    if (!sheetContext.mounted) {
+      ctrl.dispose();
+      return;
+    }
+
+    await showDialog<void>(
+      context: sheetContext,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AureonColors.obsidianElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: AureonColors.borderChampagne),
+        ),
+        title: const Text(
+          'Restore Session Backup',
+          style: TextStyle(
+            fontFamily: 'Outfit',
+            color: AureonColors.champagne,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 5,
+          style: const TextStyle(color: AureonColors.ivoryText, fontSize: 12),
+          decoration: InputDecoration(
+            hintText: 'Paste aureon_vault_backup_v1 JSON here...',
+            hintStyle: const TextStyle(color: AureonColors.mutedSlate),
+            filled: true,
+            fillColor: AureonColors.obsidianDeep,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: AureonColors.borderSubtle),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel',
+                style: TextStyle(color: AureonColors.warmGrey)),
+          ),
+          TextButton(
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(sheetContext);
+              final ok = await widget.appState.importVaultBackup(ctrl.text);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              if (mounted) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      ok
+                          ? 'All saved sessions & portal cookies restored ✓'
+                          : 'Invalid backup text — copy from older Aureon Vault first.',
+                    ),
+                  ),
+                );
+              }
+            },
+            child: const Text('Restore',
+                style: TextStyle(color: AureonColors.emeraldClaim)),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
   }
 }
 

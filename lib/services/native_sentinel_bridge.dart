@@ -146,14 +146,47 @@ class NativeSentinelBridge {
   }
 
   Future<Map<String, String>> getWebViewCookies(String url) async {
-    if (!isAndroid) return {};
+    return getWebViewCookiesForUrls([url]);
+  }
+
+  Future<Map<String, String>> getWebViewCookiesForUrls(List<String> urls) async {
+    if (!isAndroid || urls.isEmpty) return {};
     try {
-      final raw = await _channel
-          .invokeMethod<Map<dynamic, dynamic>>('getWebViewCookies', {'url': url});
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getWebViewCookies',
+        {'urls': urls},
+      );
       if (raw == null) return {};
       return raw.map((k, v) => MapEntry(k.toString(), v.toString()));
     } catch (_) {
       return {};
     }
+  }
+
+  Future<void> setWebViewCookiesForUrls(
+    List<String> urls,
+    Map<String, String> cookies,
+  ) async {
+    if (!isAndroid || urls.isEmpty || cookies.isEmpty) return;
+    try {
+      await _channel.invokeMethod<bool>('setWebViewCookies', {
+        'urls': urls,
+        'cookies': cookies,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> flushWebViewCookies() async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('flushWebViewCookies');
+    } catch (_) {}
+  }
+
+  Future<void> clearWebViewCookiesForUrls(List<String> urls) async {
+    if (!isAndroid || urls.isEmpty) return;
+    try {
+      await _channel.invokeMethod<bool>('clearWebViewCookies', {'urls': urls});
+    } catch (_) {}
   }
 }

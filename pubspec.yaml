@@ -1,7 +1,7 @@
 name: aureon_vault
 description: "Aureon Game Vault — Unified Steam & Epic Library, Deep Multi-Store Deals, and 24/7 Background Auto-Claim Sentinel."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.14.0

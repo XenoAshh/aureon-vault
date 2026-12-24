@@ -682,6 +682,7 @@ class ClaimPortalSite {
   final String loginUrl;
   final String giveawaysUrl;
   final String domainCheck;
+  final List<String> cookieUrls;
 
   const ClaimPortalSite({
     required this.id,
@@ -689,7 +690,18 @@ class ClaimPortalSite {
     required this.loginUrl,
     required this.giveawaysUrl,
     required this.domainCheck,
+    this.cookieUrls = const [],
   });
+
+  List<String> get effectiveCookieUrls =>
+      cookieUrls.isNotEmpty ? cookieUrls : [domainCheck];
+
+  static ClaimPortalSite? byId(String id) {
+    for (final site in allPortals) {
+      if (site.id == id) return site;
+    }
+    return null;
+  }
 
   static const List<ClaimPortalSite> allPortals = [
     ClaimPortalSite(
@@ -698,6 +710,10 @@ class ClaimPortalSite {
       loginUrl: 'https://store.steampowered.com/login/',
       giveawaysUrl: 'https://store.steampowered.com/search/?maxprice=free&specials=1',
       domainCheck: 'https://store.steampowered.com',
+      cookieUrls: [
+        'https://store.steampowered.com',
+        'https://steamcommunity.com',
+      ],
     ),
     ClaimPortalSite(
       id: 'epic',
@@ -705,6 +721,10 @@ class ClaimPortalSite {
       loginUrl: 'https://www.epicgames.com/id/login?lang=en-US&redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2Ffree-games',
       giveawaysUrl: 'https://store.epicgames.com/en-US/free-games',
       domainCheck: 'https://store.epicgames.com',
+      cookieUrls: [
+        'https://www.epicgames.com',
+        'https://store.epicgames.com',
+      ],
     ),
     ClaimPortalSite(
       id: 'gog',
@@ -712,6 +732,10 @@ class ClaimPortalSite {
       loginUrl: 'https://www.gog.com/en/account',
       giveawaysUrl: 'https://www.gog.com/en/#giveaway',
       domainCheck: 'https://www.gog.com',
+      cookieUrls: [
+        'https://www.gog.com',
+        'https://login.gog.com',
+      ],
     ),
     ClaimPortalSite(
       id: 'humble',
@@ -719,6 +743,9 @@ class ClaimPortalSite {
       loginUrl: 'https://www.humblebundle.com/login',
       giveawaysUrl: 'https://www.humblebundle.com/store',
       domainCheck: 'https://www.humblebundle.com',
+      cookieUrls: [
+        'https://www.humblebundle.com',
+      ],
     ),
     ClaimPortalSite(
       id: 'itch',
@@ -726,6 +753,9 @@ class ClaimPortalSite {
       loginUrl: 'https://itch.io/login',
       giveawaysUrl: 'https://itch.io/games/on-sale/free',
       domainCheck: 'https://itch.io',
+      cookieUrls: [
+        'https://itch.io',
+      ],
     ),
     ClaimPortalSite(
       id: 'fanatical',
@@ -733,6 +763,9 @@ class ClaimPortalSite {
       loginUrl: 'https://www.fanatical.com/en/login',
       giveawaysUrl: 'https://www.fanatical.com/en/free-games',
       domainCheck: 'https://www.fanatical.com',
+      cookieUrls: [
+        'https://www.fanatical.com',
+      ],
     ),
     ClaimPortalSite(
       id: 'prime',
@@ -740,6 +773,10 @@ class ClaimPortalSite {
       loginUrl: 'https://gaming.amazon.com/home',
       giveawaysUrl: 'https://gaming.amazon.com/home',
       domainCheck: 'https://gaming.amazon.com',
+      cookieUrls: [
+        'https://gaming.amazon.com',
+        'https://www.amazon.com',
+      ],
     ),
   ];
 }
