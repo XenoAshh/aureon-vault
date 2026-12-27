@@ -768,6 +768,7 @@ class ClaimPortalSite {
       domainCheck: 'https://store.epicgames.com',
       cookieUrls: [
         'https://www.epicgames.com',
+        'https://accounts.epicgames.com',
         'https://store.epicgames.com',
       ],
     ),

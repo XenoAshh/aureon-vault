@@ -212,7 +212,7 @@ class EpicService {
     }
   }
 
-  /// Parses Epic Games order history / library JSON returned by authenticated WebView script.
+  /// Parses Epic Games order history / library JSON returned by authenticated script or API.
   static List<LibraryGame> parseEpicLibraryPayload(
     List<dynamic> rawEntries,
   ) {
@@ -226,7 +226,9 @@ class EpicService {
               '')
           .toString()
           .trim();
-      if (title.isEmpty) continue;
+      if (title.isEmpty || ContentFilterService.isSuspiciousOfferTitle(title)) {
+        continue;
+      }
       final key = title.toLowerCase();
       if (!seen.add(key)) continue;
 
@@ -256,5 +258,96 @@ class EpicService {
       );
     }
     return games;
+  }
+
+  /// Fetches owned Epic Games titles directly via saved session cookies using Epic's paginated order history API.
+  Future<({String? displayName, String? accountId, List<LibraryGame> games})>
+      fetchOwnedGamesFromCookies(Map<String, String> cookies) async {
+    if (cookies.isEmpty) {
+      return (displayName: null, accountId: null, games: <LibraryGame>[]);
+    }
+
+    final cookieHeader =
+        cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+
+    for (final origin in const [
+      'https://accounts.epicgames.com',
+      'https://www.epicgames.com',
+    ]) {
+      final headers = <String, String>{
+        'User-Agent': _userAgent,
+        'Accept': 'application/json, text/plain, */*',
+        'Cookie': cookieHeader,
+        'Referer': '$origin/account/transactions/purchases',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+
+      String? displayName;
+      String? accountId;
+      try {
+        final accResp = await _client
+            .get(Uri.parse('$origin/account/v2/ajaxGetAccountInfo'), headers: headers)
+            .timeout(const Duration(seconds: 10));
+        if (accResp.statusCode == 200 && accResp.body.trimLeft().startsWith('{')) {
+          final accMap = jsonDecode(accResp.body) as Map<String, dynamic>;
+          displayName = (accMap['displayName'] ?? accMap['name'])?.toString();
+          accountId = (accMap['accountId'] ?? accMap['id'])?.toString();
+        }
+      } catch (_) {}
+
+      final rawItems = <Map<String, dynamic>>[];
+      var pageToken = '';
+      var gotOrderResponse = false;
+
+      for (var page = 0; page < 15; page++) {
+        try {
+          final uri = Uri.parse(
+            '$origin/account/v2/payment/ajaxGetOrderHistory'
+            '?sortDir=DESC&sortBy=DATE&nextPageToken=${Uri.encodeQueryComponent(pageToken)}&locale=en-US',
+          );
+          final resp = await _client
+              .get(uri, headers: headers)
+              .timeout(const Duration(seconds: 12));
+          if (resp.statusCode != 200 || !resp.body.trimLeft().startsWith('{')) {
+            break;
+          }
+          gotOrderResponse = true;
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          final orders = data['orders'] as List<dynamic>? ?? [];
+          if (orders.isEmpty) break;
+
+          for (final order in orders.whereType<Map<String, dynamic>>()) {
+            final orderType = order['orderType']?.toString().toUpperCase() ?? '';
+            if (orderType == 'REFUND') continue;
+            final items = order['items'] as List<dynamic>? ?? [];
+            for (final it in items.whereType<Map<String, dynamic>>()) {
+              rawItems.add({
+                'title': it['description'] ?? '',
+                'namespace': it['namespace'] ?? '',
+                'offerId': it['offerId'] ?? '',
+                'catalogItemId': it['offerId'] ?? it['id'] ?? '',
+                'id': it['offerId'] ?? it['description'] ?? '',
+              });
+            }
+          }
+
+          final nextToken = data['nextPageToken']?.toString() ?? '';
+          if (nextToken.isEmpty || nextToken == pageToken) break;
+          pageToken = nextToken;
+        } catch (_) {
+          break;
+        }
+      }
+
+      if (gotOrderResponse || rawItems.isNotEmpty) {
+        return (
+          displayName: displayName,
+          accountId: accountId,
+          games: parseEpicLibraryPayload(rawItems),
+        );
+      }
+    }
+
+    return (displayName: null, accountId: null, games: <LibraryGame>[]);
   }
 }

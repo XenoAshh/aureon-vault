@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
+import '../services/content_filter_service.dart';
 import '../services/epic_service.dart';
 import '../services/native_sentinel_bridge.dart';
 import '../services/steam_service.dart';
@@ -48,6 +49,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   bool _extracting = false;
   bool _completed = false;
   bool _sawAuthGate = false;
+  bool _redirectedSteamGamesOnce = false;
+  bool _redirectedEpicAccountOnce = false;
 
   bool get _supportsWebView =>
       !kIsWeb &&
@@ -63,9 +66,9 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         return 'https://store.steampowered.com/login/';
       case WebViewFlowMode.epicLogin:
         if (widget.openGiveawaysFirst && widget.appState.hasEpicSession) {
-          return 'https://www.epicgames.com/account/personal';
+          return 'https://accounts.epicgames.com/account/transactions/purchases';
         }
-        return 'https://www.epicgames.com/id/login?lang=en-US&redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Faccount%2Fpersonal';
+        return 'https://www.epicgames.com/id/login?lang=en-US&redirectUrl=https%3A%2F%2Faccounts.epicgames.com%2Faccount%2Ftransactions%2Fpurchases';
       case WebViewFlowMode.portalLogin:
         final site = widget.portalSite;
         if (site == null) return 'https://www.gog.com/en/account';
@@ -209,20 +212,41 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
 
       if (hasAuth && !url.contains('/login')) {
         if (url.contains('steamcommunity.com') && url.contains('/games')) {
+          await Future.delayed(const Duration(milliseconds: 650));
           await _extractSteamLibraryAndFinish();
-        } else if ((url.contains('store.steampowered.com') ||
-                url.contains('steamcommunity.com')) &&
-            !url.contains('/login')) {
-          setState(() => _statusLabel = 'Syncing owned Steam games...');
+        } else if (!_redirectedSteamGamesOnce &&
+            (url.contains('store.steampowered.com') ||
+                url.contains('steamcommunity.com'))) {
+          _redirectedSteamGamesOnce = true;
+          if (mounted) {
+            setState(() => _statusLabel = 'Opening owned Steam Library...');
+          }
           await _controller?.loadRequest(
             Uri.parse('https://steamcommunity.com/my/games/?tab=all'),
           );
         }
       }
     } else if (widget.mode == WebViewFlowMode.epicLogin) {
-      if (url.contains('epicgames.com/account') && !url.contains('/id/login')) {
+      final lower = url.toLowerCase();
+      final isAuthUrl = lower.contains('/id/login') || lower.contains('/login');
+      if ((lower.contains('accounts.epicgames.com/account') ||
+              lower.contains('www.epicgames.com/account')) &&
+          !isAuthUrl) {
         await Future.delayed(const Duration(milliseconds: 900));
         await _extractEpicLibraryAndFinish();
+      } else if (_sawAuthGate &&
+          !isAuthUrl &&
+          !_redirectedEpicAccountOnce &&
+          lower.contains('epicgames.com') &&
+          !lower.contains('/account')) {
+        _redirectedEpicAccountOnce = true;
+        if (mounted) {
+          setState(() => _statusLabel = 'Loading Epic purchase history...');
+        }
+        await _controller?.loadRequest(
+          Uri.parse(
+              'https://accounts.epicgames.com/account/transactions/purchases'),
+        );
       }
     } else if (widget.mode == WebViewFlowMode.portalLogin &&
         widget.portalSite != null) {
@@ -247,10 +271,39 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     if (_extracting || _controller == null) return;
     setState(() {
       _extracting = true;
-      _statusLabel = 'Importing Steam Library & Session...';
+      _statusLabel = 'Importing owned Steam Library...';
     });
 
     try {
+      final locRaw = await _controller!
+          .runJavaScriptReturningResult('window.location.href || ""');
+      final currentLoc = locRaw.toString().toLowerCase();
+
+      final steamSite = ClaimPortalSite.byId('steam')!;
+      final preCookies =
+          await _bridge.getWebViewCookiesForUrls(steamSite.effectiveCookieUrls);
+      final hasAuth =
+          (preCookies['steamLoginSecure']?.isNotEmpty ?? false) &&
+              (preCookies['sessionid']?.isNotEmpty ?? false);
+
+      // Never scrape store.steampowered.com promo/sale links; route to community owned games page first.
+      if (hasAuth &&
+          !(currentLoc.contains('steamcommunity.com') &&
+              currentLoc.contains('/games')) &&
+          !_redirectedSteamGamesOnce) {
+        _redirectedSteamGamesOnce = true;
+        if (mounted) {
+          setState(() {
+            _extracting = false;
+            _statusLabel = 'Opening owned Steam Library...';
+          });
+        }
+        await _controller!.loadRequest(
+          Uri.parse('https://steamcommunity.com/my/games/?tab=all'),
+        );
+        return;
+      }
+
       final storeCookies =
           await _bridge.getWebViewCookies('https://store.steampowered.com');
       final commCookies =
@@ -262,18 +315,75 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           try {
             var games = [];
             var seen = {};
-            var anchors = document.querySelectorAll('a[href*="/app/"]');
-            for (var i = 0; i < anchors.length; i++) {
-              var a = anchors[i];
-              var m = a.href.match(/\\/app\\/(\\d+)/);
-              if (!m) continue;
-              var appId = m[1];
-              if (seen[appId]) continue;
-              var txt = (a.innerText || a.textContent || '').trim();
-              if (!txt || txt.length < 2 || txt.toLowerCase().includes('store page')) continue;
-              seen[appId] = true;
-              games.push({ appid: appId, name: txt.split('\\n')[0].trim(), playtime: 0 });
+            function isBadTitle(t) {
+              if (!t) return true;
+              var s = t.trim();
+              if (s.length < 2) return true;
+              if (/^[+-]?\\s*\\d{1,3}%(\\s*off)?\$/i.test(s)) return true;
+              if (/^[-–—•·|\\/\\s_+]+\$/.test(s)) return true;
+              if (/^(?:₹|rs\\.?|inr|\\x24|€|£)\\s*[\\d,]+/i.test(s)) return true;
+              if (/^(?:special\\s+offers?|winter\\s+sale|summer\\s+sale|store\\s+page|featured|view\\s+all)\$/i.test(s)) return true;
+              return false;
             }
+            function pushGame(appid, name, playtime) {
+              var id = String(appid || '').trim();
+              var title = String(name || '').trim();
+              if (!/^\\d+\$/.test(id) || seen[id] || isBadTitle(title)) return;
+              seen[id] = true;
+              games.push({ appid: id, name: title, playtime: Number(playtime || 0) });
+            }
+
+            // 1. Authoritative React gameslist_config JSON (only present on owned /games page)
+            var cfgEl = document.getElementById('gameslist_config');
+            if (cfgEl) {
+              var rawAttr = cfgEl.getAttribute('data-profile-gameslist');
+              if (rawAttr) {
+                try {
+                  var cfg = JSON.parse(rawAttr);
+                  var rg = cfg.rgGames || [];
+                  for (var i = 0; i < rg.length; i++) {
+                    pushGame(rg[i].appid, rg[i].name, rg[i].playtime_forever || 0);
+                  }
+                } catch (_) {}
+              }
+            }
+
+            // 2. Classic script var rgGames fallback
+            if (games.length === 0) {
+              var scripts = document.getElementsByTagName('script');
+              for (var s = 0; s < scripts.length; s++) {
+                var txt = scripts[s].textContent || '';
+                var m = txt.match(/var\\s+rgGames\\s*=\\s*(\\[[\\s\\S]*?\\]);/);
+                if (m && m[1]) {
+                  try {
+                    var parsed = JSON.parse(m[1]);
+                    for (var k = 0; k < parsed.length; k++) {
+                      pushGame(parsed[k].appid, parsed[k].name, parsed[k].playtime_forever || 0);
+                    }
+                    if (games.length > 0) break;
+                  } catch (_) {}
+                }
+              }
+            }
+
+            // 3. Strictly scoped DOM fallback ONLY on steamcommunity.com/.../games
+            var onOwnedGamesPage =
+                window.location.hostname.indexOf('steamcommunity.com') !== -1 &&
+                window.location.pathname.indexOf('/games') !== -1;
+            if (games.length === 0 && onOwnedGamesPage) {
+              var rows = document.querySelectorAll('#games_list_rows .gameListRow, [data-featuretarget="gameslist-root"] a[href*="/app/"]');
+              for (var r = 0; r < rows.length; r++) {
+                var el = rows[r];
+                var link = el.tagName === 'A' ? el : el.querySelector('a[href*="/app/"]');
+                if (!link) continue;
+                var lm = (link.href || '').match(/\\/app\\/(\\d+)/);
+                if (!lm) continue;
+                var nameEl = el.querySelector('.gameListRowItemName') || link;
+                var titleText = (nameEl.innerText || nameEl.textContent || '').split('\\n')[0].trim();
+                pushGame(lm[1], titleText, 0);
+              }
+            }
+
             var personaEl = document.querySelector('.actual_persona_name, .profile_small_header_name a');
             var avatarEl = document.querySelector('.profile_small_header_avatar img, .playerAvatar img');
             return JSON.stringify({
@@ -293,9 +403,10 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           .whereType<Map<String, dynamic>>()
           .map((g) => SteamService.buildSteamLibraryGame(
                 appId: g['appid'].toString(),
-                title: g['name'].toString(),
+                title: g['name'].toString().trim(),
                 playtimeMinutes: (g['playtime'] as num?)?.toInt() ?? 0,
               ))
+          .where((g) => !ContentFilterService.isSuspiciousOfferTitle(g.title))
           .toList();
 
       final ownedAppIds = <String>[];
@@ -330,7 +441,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Steam connected! Synced ${widget.appState.steamAccount.gameCount} games.',
+              'Steam connected! Synced ${widget.appState.steamAccount.gameCount} owned games.',
             ),
           ),
         );
@@ -350,24 +461,43 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     if (_extracting || _controller == null) return;
     setState(() {
       _extracting = true;
-      _statusLabel = 'Importing Epic Games Library...';
+      _statusLabel = 'Importing owned Epic Games Library...';
     });
 
     try {
-      final epicCookies =
-          await _bridge.getWebViewCookies('https://www.epicgames.com');
-      final storeCookies =
-          await _bridge.getWebViewCookies('https://store.epicgames.com');
-      final mergedCookies = {...epicCookies, ...storeCookies};
+      final hostRaw = await _controller!
+          .runJavaScriptReturningResult('window.location.hostname || ""');
+      final host = hostRaw.toString().toLowerCase();
+      if (!host.contains('accounts.epicgames.com') &&
+          !host.contains('www.epicgames.com') &&
+          !_redirectedEpicAccountOnce) {
+        _redirectedEpicAccountOnce = true;
+        if (mounted) {
+          setState(() {
+            _extracting = false;
+            _statusLabel = 'Loading Epic purchase history...';
+          });
+        }
+        await _controller!.loadRequest(
+          Uri.parse(
+              'https://accounts.epicgames.com/account/transactions/purchases'),
+        );
+        return;
+      }
+
+      final epicSite = ClaimPortalSite.byId('epic')!;
+      final mergedCookies =
+          await _bridge.getWebViewCookiesForUrls(epicSite.effectiveCookieUrls);
 
       final syncJs = await _controller!.runJavaScriptReturningResult('''
         (function() {
           try {
+            var origin = window.location.origin;
             var accName = '';
             var accId = '';
             try {
               var x1 = new XMLHttpRequest();
-              x1.open('GET', 'https://www.epicgames.com/account/v2/ajaxGetAccountInfo', false);
+              x1.open('GET', origin + '/account/v2/ajaxGetAccountInfo', false);
               x1.withCredentials = true;
               x1.send(null);
               if (x1.status === 200) {
@@ -378,10 +508,12 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
             } catch (_) {}
 
             var items = [];
-            for (var page = 0; page < 4; page++) {
+            var nextToken = '';
+            for (var page = 0; page < 15; page++) {
               try {
+                var url = origin + '/account/v2/payment/ajaxGetOrderHistory?sortDir=DESC&sortBy=DATE&nextPageToken=' + encodeURIComponent(nextToken) + '&locale=en-US';
                 var x2 = new XMLHttpRequest();
-                x2.open('GET', 'https://www.epicgames.com/account/v2/payment/ajaxGetOrderHistory?page=' + page + '&count=50&locale=en-US', false);
+                x2.open('GET', url, false);
                 x2.withCredentials = true;
                 x2.send(null);
                 if (x2.status !== 200) break;
@@ -389,6 +521,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                 var orders = d.orders || [];
                 if (!orders.length) break;
                 for (var i = 0; i < orders.length; i++) {
+                  if ((orders[i].orderType || '').toUpperCase() === 'REFUND') continue;
                   var oItems = orders[i].items || [];
                   for (var j = 0; j < oItems.length; j++) {
                     var it = oItems[j];
@@ -400,7 +533,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                     });
                   }
                 }
-                if (orders.length < 50) break;
+                if (!d.nextPageToken || d.nextPageToken === nextToken) break;
+                nextToken = d.nextPageToken;
               } catch (_) { break; }
             }
             return JSON.stringify({ displayName: accName, accountId: accId, items: items });

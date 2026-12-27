@@ -682,6 +682,102 @@ class DealsService {
     return drops;
   }
 
+  /// Converts a list of Steam AppIDs (e.g. offer-discount items quarantined from Library) into real INR GameDeal entries.
+  Future<List<GameDeal>> convertSteamAppIdsToDeals(
+    List<String> appIds, {
+    int maxFetch = 40,
+  }) async {
+    final cleanIds = appIds
+        .map((e) => e.trim())
+        .where((e) => RegExp(r'^\d+$').hasMatch(e))
+        .toSet()
+        .take(maxFetch)
+        .toList();
+    if (cleanIds.isEmpty) return [];
+
+    final deals = <GameDeal>[];
+    const batchSize = 5;
+    for (var i = 0; i < cleanIds.length; i += batchSize) {
+      final chunk = cleanIds.sublist(
+        i,
+        (i + batchSize > cleanIds.length) ? cleanIds.length : i + batchSize,
+      );
+      final futures = chunk.map((appId) async {
+        try {
+          final resp = await _client
+              .get(
+                Uri.parse(
+                  'https://store.steampowered.com/api/appdetails?appids=$appId&cc=IN&l=en',
+                ),
+                headers: _headers,
+              )
+              .timeout(const Duration(seconds: 9));
+          if (resp.statusCode == 200) {
+            final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+            return parseSteamAppDetailsDeal(appId, decoded);
+          }
+        } catch (_) {}
+        return null;
+      });
+      final results = await Future.wait(futures);
+      for (final deal in results) {
+        if (deal != null) {
+          deals.add(deal);
+        }
+      }
+    }
+    deals.sort((a, b) => b.savingsPercent.compareTo(a.savingsPercent));
+    return deals;
+  }
+
+  /// Parses a single Steam Store `appdetails` JSON map into a `GameDeal` when an active discount exists.
+  static GameDeal? parseSteamAppDetailsDeal(
+    String appId,
+    Map<String, dynamic> decoded,
+  ) {
+    final entry = decoded[appId];
+    if (entry is! Map<String, dynamic> || entry['success'] != true) {
+      return null;
+    }
+    final data = entry['data'];
+    if (data is! Map<String, dynamic>) return null;
+
+    final title = data['name']?.toString().trim() ?? '';
+    if (title.isEmpty || ContentFilterService.isSuspiciousOfferTitle(title)) {
+      return null;
+    }
+
+    final po = data['price_overview'] as Map<String, dynamic>?;
+    if (po == null) return null;
+    final pct = (po['discount_percent'] as num?)?.toInt() ?? 0;
+    if (pct <= 0) return null;
+
+    final origInr = ((po['initial'] as num?)?.toDouble() ?? 0) / 100.0;
+    final finInr = ((po['final'] as num?)?.toDouble() ?? 0) / 100.0;
+    if (origInr <= 0 && finInr <= 0) return null;
+
+    return GameDeal(
+      dealId: 'steam_mig_$appId',
+      title: title,
+      storeName: 'Steam',
+      storeId: '1',
+      storePlatform: StorePlatform.steam,
+      salePrice: finInr / CurrencyFormatter.inrPerUsd,
+      normalPrice: origInr / CurrencyFormatter.inrPerUsd,
+      salePriceInrOverride: finInr,
+      normalPriceInrOverride: origInr,
+      savingsPercent: pct,
+      dealRating: (pct / 10.0).clamp(0, 10),
+      thumbUrl:
+          'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/library_600x900.jpg',
+      headerUrl: data['header_image']?.toString() ??
+          'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg',
+      dealUrl: 'https://store.steampowered.com/app/$appId/',
+      steamAppId: appId,
+      currencySymbol: '₹',
+    );
+  }
+
   StorePlatform _detectStoreFromText(String text) {
     final lower = text.toLowerCase();
     if (lower.contains('epic')) return StorePlatform.epic;

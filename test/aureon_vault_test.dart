@@ -3,6 +3,7 @@ import 'package:aureon_vault/models/game_models.dart';
 import 'package:aureon_vault/services/app_state.dart';
 import 'package:aureon_vault/services/content_filter_service.dart';
 import 'package:aureon_vault/services/currency_formatter.dart';
+import 'package:aureon_vault/services/deals_service.dart';
 import 'package:aureon_vault/services/epic_service.dart';
 import 'package:aureon_vault/services/steam_service.dart';
 import 'package:aureon_vault/widgets/desktop_market_widgets.dart';
@@ -385,6 +386,104 @@ void main() {
     expect(find.text('₹5,748'), findsOneWidget);
     expect(find.text('Price History Trading Chart'), findsOneWidget);
     expect(find.text('₹1,799'), findsOneWidget);
+    state.dispose();
+  });
+
+  test(
+      'ContentFilterService quarantines store discount/offer titles and preserves real games',
+      () {
+    expect(ContentFilterService.isSuspiciousOfferTitle('-90%'), isTrue);
+    expect(ContentFilterService.isSuspiciousOfferTitle('-25%'), isTrue);
+    expect(ContentFilterService.isSuspiciousOfferTitle('-20%'), isTrue);
+    expect(ContentFilterService.isSuspiciousOfferTitle('-'), isTrue);
+    expect(ContentFilterService.isSuspiciousOfferTitle('₹1,299'), isTrue);
+    expect(ContentFilterService.isSuspiciousOfferTitle('Special Offers'), isTrue);
+    expect(
+        ContentFilterService.isSuspiciousOfferTitle('Counter-Strike 2'), isFalse);
+    expect(ContentFilterService.isSuspiciousOfferTitle('Slime Rancher'), isFalse);
+    expect(ContentFilterService.isSuspiciousOfferTitle('100% Orange Juice'),
+        isFalse);
+  });
+
+  test('SteamService parses gameslist_config HTML and XML owned game feeds', () {
+    const sampleHtml = '''
+      <html><body>
+        <div id="gameslist_config" data-profile-gameslist="{&quot;rgGames&quot;:[{&quot;appid&quot;:730,&quot;name&quot;:&quot;Counter-Strike 2&quot;,&quot;playtime_forever&quot;:1240},{&quot;appid&quot;:620,&quot;name&quot;:&quot;Portal 2&quot;,&quot;playtime_forever&quot;:320},{&quot;appid&quot;:413150,&quot;name&quot;:&quot;-40%&quot;,&quot;playtime_forever&quot;:0}]}"></div>
+      </body></html>
+    ''';
+    final htmlGames = SteamService.parseSteamGamesListConfigHtml(sampleHtml);
+    expect(htmlGames.length, 2);
+    expect(htmlGames[0].title, 'Counter-Strike 2');
+    expect(htmlGames[0].playtimeMinutes, 1240);
+    expect(htmlGames[1].title, 'Portal 2');
+
+    const sampleXml = '''
+      <gamesList>
+        <games>
+          <game>
+            <appID>413150</appID>
+            <name><![CDATA[Stardew Valley]]></name>
+            <hoursOnRecord>18.5</hoursOnRecord>
+          </game>
+          <game>
+            <appID>999999</appID>
+            <name>-90%</name>
+          </game>
+        </games>
+      </gamesList>
+    ''';
+    final xmlGames = SteamService.parseSteamXmlGames(sampleXml);
+    expect(xmlGames.length, 1);
+    expect(xmlGames.first.title, 'Stardew Valley');
+    expect(xmlGames.first.playtimeMinutes, 1110);
+  });
+
+  test('DealsService converts quarantined Steam appdetails into INR GameDeal', () {
+    final deal = DealsService.parseSteamAppDetailsDeal('433340', {
+      '433340': {
+        'success': true,
+        'data': {
+          'name': 'Slime Rancher',
+          'header_image':
+              'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/433340/header.jpg',
+          'price_overview': {
+            'currency': 'INR',
+            'initial': 88000,
+            'final': 8800,
+            'discount_percent': 90,
+          },
+        },
+      },
+    });
+    expect(deal, isNotNull);
+    expect(deal!.title, 'Slime Rancher');
+    expect(deal.savingsPercent, 90);
+    expect(deal.salePriceFormatted, '₹88');
+    expect(deal.normalPriceFormatted, '₹880');
+  });
+
+  test(
+      'AppState purges poisoned -90%/-25% discount cards from Library on startup and retains owned Steam & Epic titles',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'aureon_library_v1': '''[
+        {"id":"steam_433340","title":"-90%","store":"steam","steamAppId":"433340","imageUrl":"","headerUrl":"","storeUrl":""},
+        {"id":"steam_1229490","title":"-25%","store":"steam","steamAppId":"1229490","imageUrl":"","headerUrl":"","storeUrl":""},
+        {"id":"steam_730","title":"Counter-Strike 2","store":"steam","steamAppId":"730","imageUrl":"","headerUrl":"","storeUrl":""},
+        {"id":"epic_aw2","title":"Alan Wake 2","store":"epic","imageUrl":"","headerUrl":"","storeUrl":""}
+      ]''',
+    });
+
+    final state = AppState();
+    await state.initialize(startBackgroundTasks: false);
+
+    expect(state.allLibraryGames.length, 2);
+    expect(state.allLibraryGames.map((g) => g.title),
+        containsAll(['Counter-Strike 2', 'Alan Wake 2']));
+    expect(
+      state.allLibraryGames.any((g) => g.title.contains('%')),
+      isFalse,
+    );
     state.dispose();
   });
 }

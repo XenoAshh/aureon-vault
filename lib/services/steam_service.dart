@@ -438,6 +438,217 @@ class SteamService {
     return {};
   }
 
+  /// Parses Steam's `steamcommunity.com/.../games/?tab=all` HTML (`#gameslist_config` `data-profile-gameslist` or `var rgGames`).
+  static List<LibraryGame> parseSteamGamesListConfigHtml(String html) {
+    if (html.isEmpty) return [];
+    final games = <LibraryGame>[];
+    final seen = <String>{};
+
+    void absorbList(List<dynamic> list) {
+      for (final raw in list.whereType<Map<String, dynamic>>()) {
+        final appId = raw['appid']?.toString().trim() ?? '';
+        final title = raw['name']?.toString().trim() ?? '';
+        if (appId.isEmpty ||
+            !RegExp(r'^\d+$').hasMatch(appId) ||
+            title.isEmpty ||
+            ContentFilterService.isSuspiciousOfferTitle(title)) {
+          continue;
+        }
+        if (!seen.add(appId)) continue;
+        final playtime = (raw['playtime_forever'] as num?)?.toInt() ?? 0;
+        games.add(
+          buildSteamLibraryGame(
+            appId: appId,
+            title: title,
+            playtimeMinutes: playtime,
+          ),
+        );
+      }
+    }
+
+    final attrMatch = RegExp(
+      r'''data-profile-gameslist\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+      caseSensitive: false,
+    ).firstMatch(html);
+    if (attrMatch != null) {
+      final escaped = attrMatch.group(1) ?? attrMatch.group(2) ?? '';
+      if (escaped.isNotEmpty) {
+        final jsonText = escaped
+            .replaceAll('&quot;', '"')
+            .replaceAll('&#34;', '"')
+            .replaceAll('&apos;', "'")
+            .replaceAll('&#39;', "'")
+            .replaceAll('&#x27;', "'")
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>')
+            .replaceAll('&amp;', '&');
+        try {
+          final decoded = jsonDecode(jsonText);
+          if (decoded is Map<String, dynamic>) {
+            final rg = decoded['rgGames'] as List<dynamic>? ?? [];
+            absorbList(rg);
+          } else if (decoded is List<dynamic>) {
+            absorbList(decoded);
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (games.isEmpty) {
+      final scriptMatch = RegExp(
+        r'var\s+rgGames\s*=\s*(\[[\s\S]*?\]);',
+        caseSensitive: false,
+      ).firstMatch(html);
+      if (scriptMatch != null) {
+        try {
+          final list = jsonDecode(scriptMatch.group(1)!) as List<dynamic>;
+          absorbList(list);
+        } catch (_) {}
+      }
+    }
+
+    return games;
+  }
+
+  /// Parses Steam's `/games/?tab=all&xml=1` feed into owned `LibraryGame` entries.
+  static List<LibraryGame> parseSteamXmlGames(String xml) {
+    if (xml.isEmpty || !xml.contains('<game>')) return [];
+    final games = <LibraryGame>[];
+    final seen = <String>{};
+    final blockRe = RegExp(r'<game>([\s\S]*?)</game>', caseSensitive: false);
+    final idRe = RegExp(r'<appID>\s*(\d+)\s*</appID>', caseSensitive: false);
+    final nameRe = RegExp(
+      r'<name>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([^<]*))\s*</name>',
+      caseSensitive: false,
+    );
+    final hrsRe = RegExp(
+      r'<hoursOnRecord>\s*([\d.,]+)\s*</hoursOnRecord>',
+      caseSensitive: false,
+    );
+
+    for (final m in blockRe.allMatches(xml)) {
+      final block = m.group(1) ?? '';
+      final appId = idRe.firstMatch(block)?.group(1)?.trim() ?? '';
+      final nMatch = nameRe.firstMatch(block);
+      var title = (nMatch?.group(1) ?? nMatch?.group(2) ?? '').trim();
+      title = title
+          .replaceAll('&amp;', '&')
+          .replaceAll('&apos;', "'")
+          .replaceAll('&#39;', "'")
+          .replaceAll('&quot;', '"');
+      if (appId.isEmpty ||
+          title.isEmpty ||
+          ContentFilterService.isSuspiciousOfferTitle(title)) {
+        continue;
+      }
+      if (!seen.add(appId)) continue;
+      final hrsStr =
+          (hrsRe.firstMatch(block)?.group(1) ?? '0').replaceAll(',', '');
+      final mins = ((double.tryParse(hrsStr) ?? 0.0) * 60.0).round();
+      games.add(
+        buildSteamLibraryGame(
+          appId: appId,
+          title: title,
+          playtimeMinutes: mins,
+        ),
+      );
+    }
+    return games;
+  }
+
+  /// Syncs owned Steam games directly using saved session cookies (`steamLoginSecure` + `sessionid`) and/or SteamID64.
+  Future<List<LibraryGame>> fetchOwnedGamesFromCookies(
+    Map<String, String> cookies, {
+    String? fallbackSteamId64,
+    String? fallbackApiKey,
+  }) async {
+    final steamId =
+        extractSteamId64FromCookie(cookies['steamLoginSecure']) ??
+            (fallbackSteamId64?.isNotEmpty == true ? fallbackSteamId64 : null);
+    if (cookies.isEmpty && (steamId == null || steamId.isEmpty)) {
+      return [];
+    }
+
+    final byAppId = <String, LibraryGame>{};
+
+    // 1. Optional official Steam Web API if user supplied key + SteamID64.
+    if (steamId != null &&
+        steamId.isNotEmpty &&
+        fallbackApiKey != null &&
+        fallbackApiKey.trim().isNotEmpty) {
+      try {
+        final apiGames = await fetchOwnedGamesViaApi(
+          steamId64: steamId,
+          apiKey: fallbackApiKey.trim(),
+        );
+        for (final g in apiGames) {
+          if (g.steamAppId != null &&
+              !ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+            byAppId[g.steamAppId!] = g;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. Steam Community authenticated XML library list.
+    if (byAppId.isEmpty) {
+      final xmlUrl = (steamId != null && steamId.isNotEmpty)
+          ? 'https://steamcommunity.com/profiles/$steamId/games/?tab=all&xml=1'
+          : 'https://steamcommunity.com/my/games/?tab=all&xml=1';
+      try {
+        final xmlResp = await _client
+            .get(Uri.parse(xmlUrl), headers: _headers(cookies))
+            .timeout(const Duration(seconds: 12));
+        if (xmlResp.statusCode == 200) {
+          for (final g in parseSteamXmlGames(xmlResp.body)) {
+            if (g.steamAppId != null) byAppId[g.steamAppId!] = g;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Steam Community React `#gameslist_config` JSON payload (works even when XML lags).
+    if (byAppId.isEmpty) {
+      final htmlUrl = (steamId != null && steamId.isNotEmpty)
+          ? 'https://steamcommunity.com/profiles/$steamId/games/?tab=all'
+          : 'https://steamcommunity.com/my/games/?tab=all';
+      try {
+        final htmlResp = await _client
+            .get(Uri.parse(htmlUrl), headers: _headers(cookies))
+            .timeout(const Duration(seconds: 12));
+        if (htmlResp.statusCode == 200) {
+          for (final g in parseSteamGamesListConfigHtml(htmlResp.body)) {
+            if (g.steamAppId != null) byAppId[g.steamAppId!] = g;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 4. Steam DynamicStore userdata (`rgOwnedApps`) -> resolve real names via store appdetails.
+    if (cookies.isNotEmpty) {
+      final ownedAppIds = await fetchOwnedAppIds(cookies);
+      final missingIds =
+          ownedAppIds.where((id) => !byAppId.containsKey(id)).toList();
+      if (missingIds.isNotEmpty) {
+        final enriched = await enrichAppIds(missingIds, maxFetch: 90);
+        for (final g in enriched) {
+          if (g.steamAppId != null &&
+              !ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+            byAppId[g.steamAppId!] = g;
+          }
+        }
+        for (final id in missingIds.skip(90)) {
+          byAppId.putIfAbsent(
+            id,
+            () => buildSteamLibraryGame(appId: id, title: 'Steam App #$id'),
+          );
+        }
+      }
+    }
+
+    return byAppId.values.toList();
+  }
+
   /// Claims a free Steam license using authenticated `steamLoginSecure` + `sessionid` cookies.
   Future<SteamClaimOutcome> claimFreeLicense({
     required String appId,

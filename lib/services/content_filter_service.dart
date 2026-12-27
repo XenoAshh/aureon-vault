@@ -85,6 +85,40 @@ class ContentFilterService {
     return false;
   }
 
+  static final RegExp _discountOnlyPattern = RegExp(
+    r'^[+-]?\s*\d{1,3}%\s*(?:off)?$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _discountWithExtraPattern = RegExp(
+    r'(?:^|\s)-\d{1,3}%(?:\s|$)|(?:up\s+to\s*-?\d+%|save\s+\d+%)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _priceOnlyPattern = RegExp(
+    r'^(?:₹|rs\.?|inr|\$|€|£)\s*[\d,]+(?:\.\d{1,2})?(?:\s*[-/|•]\s*(?:₹|rs\.?|inr|\$|€|£)?\s*[\d,]+(?:\.\d{1,2})?)?$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _punctuationOnlyPattern = RegExp(r'^[-–—•·|/\s_+]+$');
+
+  static final RegExp _promoLabelPattern = RegExp(
+    r'^(?:free(?:\s+to\s+play|\s+weekend)?|special\s+offers?|winter\s+sale|summer\s+sale|autumn\s+sale|spring\s+sale|daily\s+deal|midweek\s+deal|weekend\s+deal|store\s+page|featured|recommended|top\s+sellers?|new\s+and\s+trending|view\s+all|see\s+more|add\s+to\s+cart|in\s+library|on\s+wishlist)$',
+    caseSensitive: false,
+  );
+
+  /// Returns true when a scraped "title" is actually a store discount badge (-90%, -25%), price tag, or promo banner rather than a real owned game title.
+  static bool isSuspiciousOfferTitle(String rawTitle) {
+    final t = rawTitle.trim();
+    if (t.length < 2) return true;
+    if (_punctuationOnlyPattern.hasMatch(t)) return true;
+    if (_discountOnlyPattern.hasMatch(t)) return true;
+    if (_discountWithExtraPattern.hasMatch(t)) return true;
+    if (_priceOnlyPattern.hasMatch(t)) return true;
+    if (_promoLabelPattern.hasMatch(t)) return true;
+    return false;
+  }
+
   /// Combined suitability check for Auto-Claim & Free Drops queue.
   static bool isEligibleFreeGame({
     required String title,

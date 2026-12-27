@@ -140,6 +140,7 @@ class LibraryScreen extends StatelessWidget {
       color: AureonColors.champagne,
       backgroundColor: AureonColors.obsidianElevated,
       onRefresh: () async {
+        await appState.resyncConnectedLibraries();
         await appState.syncPcLocalGames();
         await appState.resolveMissingLibraryArtwork();
       },
@@ -203,6 +204,46 @@ class LibraryScreen extends StatelessWidget {
                               Icons.computer_rounded,
                               size: 18,
                               color: AureonColors.emeraldClaim,
+                            ),
+                          ),
+                        ),
+                      if (appState.steamAccount.isConnected ||
+                          appState.epicAccount.isConnected)
+                        GestureDetector(
+                          onTap: () async {
+                            if (appState.syncingLibrary) return;
+                            final messenger = ScaffoldMessenger.of(context);
+                            final res =
+                                await appState.resyncConnectedLibraries();
+                            await appState.resolveMissingLibraryArtwork();
+                            if (context.mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    (res.steamSynced > 0 || res.epicSynced > 0)
+                                        ? 'Synced ${appState.allLibraryGames.length} owned games cleanly!'
+                                        : 'No new titles via background sync — tap Re-Sync Portal if your profile is private or session expired.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            margin: const EdgeInsets.only(right: 8),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AureonColors.obsidianElevated,
+                              border: Border.all(
+                                  color: AureonColors.borderChampagne),
+                            ),
+                            child: Icon(
+                              Icons.sync_rounded,
+                              size: 18,
+                              color: appState.syncingLibrary
+                                  ? AureonColors.warmGrey
+                                  : AureonColors.champagne,
                             ),
                           ),
                         ),
@@ -394,6 +435,56 @@ class LibraryScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (!appState.syncingLibrary &&
+                      ((appState.steamAccount.isConnected && steamCount == 0) ||
+                          (appState.epicAccount.isConnected &&
+                              epicCount == 0))) ...[
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          if (appState.steamAccount.isConnected &&
+                              steamCount == 0)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: GlossyFilterPill(
+                                label: 'Sync Owned Steam Library',
+                                selected: true,
+                                icon: Icons.videogame_asset_rounded,
+                                onTap: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => AccountWebViewScreen(
+                                        mode: WebViewFlowMode.steamLogin,
+                                        appState: appState,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          if (appState.epicAccount.isConnected &&
+                              epicCount == 0)
+                            GlossyFilterPill(
+                              label: 'Sync Owned Epic Library',
+                              selected: true,
+                              icon: Icons.bolt_rounded,
+                              onTap: () async {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => AccountWebViewScreen(
+                                      mode: WebViewFlowMode.epicLogin,
+                                      appState: appState,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   if (appState.syncingLibrary)
                     const Padding(

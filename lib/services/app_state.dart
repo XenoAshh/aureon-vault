@@ -288,6 +288,8 @@ class AppState extends ChangeNotifier {
     return pool[_random.nextInt(pool.length)];
   }
 
+  final List<GameDeal> _migratedDeals = [];
+
   Future<void> initialize({bool startBackgroundTasks = true}) async {
     _networkEnabled = startBackgroundTasks;
     CurrencyFormatter.inrPerUsd = await _storage.loadInrRate();
@@ -325,6 +327,10 @@ class AppState extends ChangeNotifier {
     }
     _ignoredDropIds = await _storage.loadIgnoredDropIds();
 
+    // Purge any poisoned store discount/offer cards (-90%, -25%, -, etc.) from Library
+    // and capture their Steam App IDs so active discounts transfer cleanly into Deals.
+    final quarantinedOfferAppIds = await sanitizeLibraryAndExtractOfferIds();
+
     if (startBackgroundTasks) {
       await _reconcilePortalCookies();
       final nativeLogs = await _bridge.pullNativeClaimLogs();
@@ -354,6 +360,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     if (startBackgroundTasks) {
+      unawaited(
+        _migrateAndResyncStartup(
+          quarantinedOfferAppIds,
+          hadQuarantinedOffers: quarantinedOfferAppIds.isNotEmpty,
+        ),
+      );
       unawaited(syncPcLocalGames());
       unawaited(resolveMissingLibraryArtwork());
       unawaited(_refreshFxAndValuations());
@@ -361,6 +373,160 @@ class AppState extends ChangeNotifier {
       unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
       _startForegroundHeartbeat();
     }
+  }
+
+  /// Removes store discount/offer cards (`-90%`, `-25%`, `-`, etc.) from Library and returns unique Steam App IDs to migrate to Deals.
+  Future<List<String>> sanitizeLibraryAndExtractOfferIds() async {
+    final clean = <LibraryGame>[];
+    final quarantinedAppIds = <String>{};
+    var removedAny = false;
+
+    for (final g in _library) {
+      if (ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+        removedAny = true;
+        final appId = g.steamAppId?.trim();
+        if (appId != null && appId.isNotEmpty) {
+          quarantinedAppIds.add(appId);
+        }
+        continue;
+      }
+      clean.add(g);
+    }
+
+    if (!removedAny) return const [];
+
+    _library = clean;
+    final steamCount = _library.where((g) => g.store == StorePlatform.steam).length;
+    final epicCount = _library.where((g) => g.store == StorePlatform.epic).length;
+    if (_steamAccount.gameCount != steamCount) {
+      _steamAccount = _steamAccount.copyWith(gameCount: steamCount);
+      await _storage.saveAccount(_steamAccount);
+    }
+    if (_epicAccount.gameCount != epicCount) {
+      _epicAccount = _epicAccount.copyWith(gameCount: epicCount);
+      await _storage.saveAccount(_epicAccount);
+    }
+    await _storage.saveLibrary(_library);
+    return quarantinedAppIds.toList();
+  }
+
+  Future<void> _migrateAndResyncStartup(
+    List<String> quarantinedAppIds, {
+    required bool hadQuarantinedOffers,
+  }) async {
+    if (quarantinedAppIds.isNotEmpty) {
+      await migrateSteamOfferAppIdsToDeals(quarantinedAppIds);
+    }
+    final steamCount = _library.where((g) => g.store == StorePlatform.steam).length;
+    final epicCount = _library.where((g) => g.store == StorePlatform.epic).length;
+    final shouldResyncSteam =
+        (_steamAccount.isConnected || hasSteamCookies) &&
+            (hadQuarantinedOffers || steamCount == 0);
+    final shouldResyncEpic =
+        (_epicAccount.isConnected || hasEpicSession) && epicCount == 0;
+    if (shouldResyncSteam || shouldResyncEpic) {
+      await resyncConnectedLibraries();
+    }
+  }
+
+  /// Resolves quarantined Steam offer App IDs into genuine INR discount deals inside Deals tab.
+  Future<int> migrateSteamOfferAppIdsToDeals(List<String> appIds) async {
+    if (!_networkEnabled || appIds.isEmpty) return 0;
+    final converted = await _dealsService.convertSteamAppIdsToDeals(appIds);
+    if (converted.isEmpty) return 0;
+
+    final seenKeys = <String>{};
+    for (final d in converted) {
+      if (d.steamAppId != null && d.steamAppId!.isNotEmpty) {
+        seenKeys.add('steam:${d.steamAppId}');
+      }
+      seenKeys.add(d.title.toLowerCase().trim());
+    }
+
+    _migratedDeals.clear();
+    _migratedDeals.addAll(converted);
+
+    final merged = <GameDeal>[...converted];
+    for (final existing in _deals) {
+      final sid = existing.steamAppId ?? '';
+      if (sid.isNotEmpty && seenKeys.contains('steam:$sid')) continue;
+      if (seenKeys.contains(existing.title.toLowerCase().trim())) continue;
+      merged.add(existing);
+    }
+    _deals = merged;
+    await _storage.saveDeals(_deals);
+    notifyListeners();
+    return converted.length;
+  }
+
+  /// Re-syncs authentic owned games from connected Steam & Epic sessions using saved cookies/IDs.
+  Future<({int steamSynced, int epicSynced, bool usedNetwork})>
+      resyncConnectedLibraries() async {
+    if (!_networkEnabled || _syncingLibrary) {
+      return (steamSynced: 0, epicSynced: 0, usedNetwork: false);
+    }
+    _syncingLibrary = true;
+    notifyListeners();
+
+    var steamSynced = 0;
+    var epicSynced = 0;
+    try {
+      if (_steamCookies.isNotEmpty || _steamAccount.isConnected) {
+        final steamGames = await _steam.fetchOwnedGamesFromCookies(
+          _steamCookies,
+          fallbackSteamId64: _steamAccount.accountId,
+          fallbackApiKey: _steamAccount.steamApiKey,
+        );
+        if (steamGames.isNotEmpty) {
+          _mergeStoreLibrary(StorePlatform.steam, steamGames);
+          steamSynced =
+              _library.where((g) => g.store == StorePlatform.steam).length;
+          _steamAccount = _steamAccount.copyWith(
+            isConnected: true,
+            gameCount: steamSynced,
+            lastSyncedAt: DateTime.now(),
+          );
+          await _storage.saveAccount(_steamAccount);
+        }
+      }
+
+      if (_epicCookies.isNotEmpty || _epicAccount.isConnected) {
+        final epicRes = await _epic.fetchOwnedGamesFromCookies(_epicCookies);
+        final cleanedEpic = epicRes.games
+            .where((g) =>
+                !ContentFilterService.isPackOrDlc(title: g.title) &&
+                !ContentFilterService.isSuspiciousOfferTitle(g.title))
+            .toList();
+        if (cleanedEpic.isNotEmpty) {
+          _mergeStoreLibrary(StorePlatform.epic, cleanedEpic);
+          epicSynced =
+              _library.where((g) => g.store == StorePlatform.epic).length;
+          _epicAccount = _epicAccount.copyWith(
+            isConnected: true,
+            displayName: (epicRes.displayName?.isNotEmpty ?? false)
+                ? epicRes.displayName
+                : _epicAccount.displayName,
+            accountId: (epicRes.accountId?.isNotEmpty ?? false)
+                ? epicRes.accountId
+                : _epicAccount.accountId,
+            gameCount: epicSynced,
+            lastSyncedAt: DateTime.now(),
+          );
+          await _storage.saveAccount(_epicAccount);
+        }
+      }
+
+      await _syncToNativeBridge();
+    } finally {
+      _syncingLibrary = false;
+      notifyListeners();
+    }
+
+    if (steamSynced > 0 || epicSynced > 0) {
+      unawaited(resolveMissingLibraryArtwork());
+      unawaited(enrichLibraryValuations(maxGames: 80));
+    }
+    return (steamSynced: steamSynced, epicSynced: epicSynced, usedNetwork: true);
   }
 
   Future<void> _refreshFxAndValuations() async {
@@ -890,18 +1056,35 @@ class AppState extends ChangeNotifier {
 
       final mergedSteam = <String, LibraryGame>{};
       for (final g in extractedGames) {
-        mergedSteam[g.id] = g;
+        if (!ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+          mergedSteam[g.id] = g;
+        }
+      }
+
+      if (mergedSteam.length < 3 && (cookies.isNotEmpty || steamId.isNotEmpty)) {
+        final directGames = await _steam.fetchOwnedGamesFromCookies(
+          cookies,
+          fallbackSteamId64: steamId,
+          fallbackApiKey: _steamAccount.steamApiKey,
+        );
+        for (final g in directGames) {
+          if (!ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+            mergedSteam.putIfAbsent(g.id, () => g);
+          }
+        }
       }
 
       final missingIds = ownedAppIdsFromDynamicStore
           .where((id) => !mergedSteam.containsKey('steam_$id'))
           .toList();
       if (missingIds.isNotEmpty) {
-        final enriched = await _steam.enrichAppIds(missingIds, maxFetch: 45);
+        final enriched = await _steam.enrichAppIds(missingIds, maxFetch: 90);
         for (final g in enriched) {
-          mergedSteam[g.id] = g;
+          if (!ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+            mergedSteam[g.id] = g;
+          }
         }
-        for (final id in missingIds.skip(45)) {
+        for (final id in missingIds.skip(90)) {
           mergedSteam.putIfAbsent(
             'steam_$id',
             () => SteamService.buildSteamLibraryGame(
@@ -912,7 +1095,11 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      _mergeStoreLibrary(StorePlatform.steam, mergedSteam.values.toList());
+      if (mergedSteam.isNotEmpty) {
+        _mergeStoreLibrary(StorePlatform.steam, mergedSteam.values.toList());
+      } else {
+        await sanitizeLibraryAndExtractOfferIds();
+      }
 
       _steamAccount = _steamAccount.copyWith(
         isConnected: true,
@@ -1004,20 +1191,46 @@ class AppState extends ChangeNotifier {
       _epicCookies = cookies;
       await _storage.saveCookies(StorePlatform.epic, cookies);
 
-      // Filter out AI / comic slop and DLC packs if desired when cleaning Epic order history
-      final filteredEpic = extractedGames
-          .where((g) => !ContentFilterService.isPackOrDlc(title: g.title))
+      // Filter out AI / comic slop, DLC packs, and discount badges when cleaning Epic order history
+      var filteredEpic = extractedGames
+          .where((g) =>
+              !ContentFilterService.isPackOrDlc(title: g.title) &&
+              !ContentFilterService.isSuspiciousOfferTitle(g.title))
           .toList();
 
-      _mergeStoreLibrary(StorePlatform.epic, filteredEpic);
+      String? fallbackName;
+      String? fallbackAccountId;
+      if (filteredEpic.isEmpty && cookies.isNotEmpty) {
+        final directEpic = await _epic.fetchOwnedGamesFromCookies(cookies);
+        fallbackName = directEpic.displayName;
+        fallbackAccountId = directEpic.accountId;
+        filteredEpic = directEpic.games
+            .where((g) =>
+                !ContentFilterService.isPackOrDlc(title: g.title) &&
+                !ContentFilterService.isSuspiciousOfferTitle(g.title))
+            .toList();
+      }
+
+      if (filteredEpic.isNotEmpty) {
+        _mergeStoreLibrary(StorePlatform.epic, filteredEpic);
+      } else {
+        await sanitizeLibraryAndExtractOfferIds();
+      }
+
+      final resolvedName = (displayName != null && displayName.isNotEmpty)
+          ? displayName
+          : (fallbackName != null && fallbackName.isNotEmpty)
+              ? fallbackName
+              : 'Epic Games Linked';
+      final resolvedId = (accountId != null && accountId.isNotEmpty)
+          ? accountId
+          : (fallbackAccountId ?? '');
 
       _epicAccount = LinkedAccount(
         store: StorePlatform.epic,
         isConnected: true,
-        displayName: (displayName != null && displayName.isNotEmpty)
-            ? displayName
-            : 'Epic Games Linked',
-        accountId: accountId ?? '',
+        displayName: resolvedName,
+        accountId: resolvedId,
         gameCount: _library.where((g) => g.store == StorePlatform.epic).length,
         lastSyncedAt: DateTime.now(),
         authMethod: 'Authenticated WebView',
@@ -1076,12 +1289,15 @@ class AppState extends ChangeNotifier {
   void _mergeStoreLibrary(StorePlatform store, List<LibraryGame> incoming) {
     final existingLocalOrClaimed = _library
         .where((g) =>
-            g.store == store && (g.claimedViaSentinel || g.installedOnPc))
+            g.store == store &&
+            (g.claimedViaSentinel || g.installedOnPc) &&
+            !ContentFilterService.isSuspiciousOfferTitle(g.title))
         .toList();
     _library.removeWhere((g) => g.store == store);
 
     final byId = <String, LibraryGame>{};
     for (final g in incoming) {
+      if (ContentFilterService.isSuspiciousOfferTitle(g.title)) continue;
       byId[g.id] = g;
     }
     for (final c in existingLocalOrClaimed) {
@@ -1175,6 +1391,29 @@ class AppState extends ChangeNotifier {
         blockPacksAndDlc: _settings.blockPacksAndDlc,
         blockAiAndComicSlop: _settings.blockAiAndComicSlop,
       );
+      if (_migratedDeals.isNotEmpty &&
+          (_selectedDealStoreId == 'all' || _selectedDealStoreId == '1')) {
+        final seenKeys = <String>{
+          for (final d in fetched) ...[
+            if (d.steamAppId != null && d.steamAppId!.isNotEmpty)
+              'steam:${d.steamAppId}',
+            d.title.toLowerCase().trim(),
+          ],
+        };
+        final q = _dealSearch.trim().toLowerCase();
+        final extras = <GameDeal>[];
+        for (final m in _migratedDeals) {
+          final sid = m.steamAppId ?? '';
+          if (sid.isNotEmpty && seenKeys.contains('steam:$sid')) continue;
+          if (seenKeys.contains(m.title.toLowerCase().trim())) continue;
+          if (q.isNotEmpty && !m.title.toLowerCase().contains(q)) continue;
+          if (q.isEmpty && m.savingsPercent < minSavings) continue;
+          extras.add(m);
+        }
+        if (extras.isNotEmpty) {
+          fetched = [...extras, ...fetched];
+        }
+      }
       if (_dealTier == DealTierFilter.under199) {
         fetched = fetched.where((d) => d.effectiveSaleInr <= 199.0).toList();
       }
