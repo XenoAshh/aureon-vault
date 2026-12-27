@@ -611,7 +611,18 @@ class SteamService {
       } catch (_) {}
     }
 
-    // 2. Steam Community XML library list -> cross-filtered with directOwnedSet to drop Family Sharing.
+    // `store.steampowered.com/account/licenses/` holds ONLY direct account licenses (paid + free like Aimlabs, zero Family Sharing).
+    final licenseNames =
+        cookies.isNotEmpty ? await fetchAccountLicenseNormalizedNames(cookies) : <String>{};
+
+    bool isDirectOrLicensed(LibraryGame g) {
+      final appId = g.steamAppId ?? '';
+      if (directOwnedSet.isEmpty && licenseNames.isEmpty) return true;
+      if (directOwnedSet.contains(appId)) return true;
+      return titleMatchesLicenseSet(g.title, licenseNames);
+    }
+
+    // 2. Steam Community XML library list -> cross-filtered against own licenses & rgOwnedApps.
     if (byAppId.isEmpty) {
       final xmlUrl = (steamId != null && steamId.isNotEmpty)
           ? 'https://steamcommunity.com/profiles/$steamId/games/?tab=all&xml=1'
@@ -623,17 +634,14 @@ class SteamService {
         if (xmlResp.statusCode == 200) {
           for (final g in parseSteamXmlGames(xmlResp.body)) {
             final appId = g.steamAppId;
-            if (appId == null) continue;
-            if (directOwnedSet.isNotEmpty && !directOwnedSet.contains(appId)) {
-              continue;
-            }
+            if (appId == null || !isDirectOrLicensed(g)) continue;
             byAppId[appId] = g;
           }
         }
       } catch (_) {}
     }
 
-    // 3. Steam Community React `#gameslist_config` JSON -> cross-filtered with directOwnedSet to drop Family Sharing.
+    // 3. Steam Community React `#gameslist_config` JSON -> cross-filtered against own licenses & rgOwnedApps.
     if (byAppId.isEmpty) {
       final htmlUrl = (steamId != null && steamId.isNotEmpty)
           ? 'https://steamcommunity.com/profiles/$steamId/games/?tab=all'
@@ -645,17 +653,14 @@ class SteamService {
         if (htmlResp.statusCode == 200) {
           for (final g in parseSteamGamesListConfigHtml(htmlResp.body)) {
             final appId = g.steamAppId;
-            if (appId == null) continue;
-            if (directOwnedSet.isNotEmpty && !directOwnedSet.contains(appId)) {
-              continue;
-            }
+            if (appId == null || !isDirectOrLicensed(g)) continue;
             byAppId[appId] = g;
           }
         }
       } catch (_) {}
     }
 
-    // 4. Resolve any remaining directOwnedSet games (real `type == game` only, no DLC/tools/placeholders).
+    // 4. Resolve any remaining directOwnedSet games (real `type == game` only, including free games in account).
     if (directOwnedSet.isNotEmpty) {
       final missingIds =
           directOwnedSet.where((id) => !byAppId.containsKey(id)).toList();
@@ -675,6 +680,75 @@ class SteamService {
     }
 
     return byAppId.values.toList();
+  }
+
+  static String normalizeLicenseTitle(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll(
+            RegExp(r'\b(complimentary|free on demand|steam store|retail|limited free promotional package)\b'),
+            '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+  }
+
+  static bool titleMatchesLicenseSet(String gameTitle, Set<String> normalizedLicenses) {
+    if (normalizedLicenses.isEmpty) return false;
+    final norm = normalizeLicenseTitle(gameTitle);
+    if (norm.isEmpty) return false;
+    if (normalizedLicenses.contains(norm)) return true;
+    for (final lic in normalizedLicenses) {
+      if (lic == norm ||
+          (lic.length >= 4 && lic.startsWith(norm)) ||
+          (norm.length >= 4 && norm.startsWith(lic))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Parses Steam's `/account/licenses/` HTML table into normalized owned game/package names (excludes Family Sharing).
+  static Set<String> parseAccountLicenseNamesHtml(String html) {
+    if (html.isEmpty || !html.contains('account_table')) return {};
+    final names = <String>{};
+    final rowRe = RegExp(
+      r'<tr[^>]*>[\s\S]*?<td[^>]*class="license_date_col"[^>]*>[\s\S]*?</td>\s*<td[^>]*>([\s\S]*?)</td>',
+      caseSensitive: false,
+    );
+    for (final m in rowRe.allMatches(html)) {
+      var cell = m.group(1) ?? '';
+      // Remove nested action links like "Remove"
+      cell = cell
+          .replaceAll(RegExp(r'<div[^>]*class="free_license_remove_link"[\s\S]*?</div>', caseSensitive: false), '')
+          .replaceAll(RegExp(r'<[^>]+>'), ' ')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#39;', "'")
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final norm = normalizeLicenseTitle(cell);
+      if (norm.length >= 2) {
+        names.add(norm);
+      }
+    }
+    return names;
+  }
+
+  Future<Set<String>> fetchAccountLicenseNormalizedNames(
+      Map<String, String> cookies) async {
+    if (cookies.isEmpty) return {};
+    try {
+      final resp = await _client
+          .get(
+            Uri.parse('https://store.steampowered.com/account/licenses/'),
+            headers: _headers(cookies),
+          )
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode == 200) {
+        return parseAccountLicenseNamesHtml(resp.body);
+      }
+    } catch (_) {}
+    return {};
   }
 
   /// Claims a free Steam license using authenticated `steamLoginSecure` + `sessionid` cookies.

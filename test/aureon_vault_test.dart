@@ -547,4 +547,47 @@ void main() {
     expect(find.text('-80%'), findsOneWidget);
     state.dispose();
   });
+
+  test(
+      'SteamService preserves free account games like Aimlabs via /account/licenses/ while blocking unowned family games',
+      () async {
+    const licensesHtml = '''
+      <table class="account_table">
+        <tr>
+          <td class="license_date_col">Dec 20, 2025</td>
+          <td><div class="free_license_remove_link"><a href="#">Remove</a></div>Aimlabs Free on Demand</td>
+        </tr>
+        <tr>
+          <td class="license_date_col">Jan 10, 2025</td>
+          <td>Counter-Strike 2 Complimentary</td>
+        </tr>
+      </table>
+    ''';
+
+    final licenses = SteamService.parseAccountLicenseNamesHtml(licensesHtml);
+    expect(licenses, containsAll(['aimlabs', 'counter strike 2']));
+
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState();
+    await state.initialize(startBackgroundTasks: false);
+
+    await state.completeSteamWebViewAuth(
+      cookies: const {},
+      extractedGames: [
+        SteamService.buildSteamLibraryGame(appId: '714010', title: 'Aimlabs'),
+        SteamService.buildSteamLibraryGame(
+            appId: '730', title: 'Counter-Strike 2'),
+        SteamService.buildSteamLibraryGame(
+            appId: '1245620', title: 'Borrowed Family Elden Ring'),
+      ],
+      ownedAppIdsFromDynamicStore: const ['730'],
+      licenseNames: licenses.toList(),
+    );
+
+    expect(
+      state.allLibraryGames.map((g) => g.title).toSet(),
+      equals({'Aimlabs', 'Counter-Strike 2'}),
+    );
+    state.dispose();
+  });
 }

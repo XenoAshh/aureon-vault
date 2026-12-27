@@ -382,6 +382,7 @@ class FreeDropItem {
     String? statusNote,
     DateTime? claimedAt,
     String? steamSubId,
+    String? claimUrl,
     bool? selectedForQueue,
   }) {
     return FreeDropItem(
@@ -395,7 +396,7 @@ class FreeDropItem {
       worthUsd: worthUsd,
       description: description,
       instructions: instructions,
-      claimUrl: claimUrl,
+      claimUrl: claimUrl ?? this.claimUrl,
       steamAppId: steamAppId,
       steamSubId: steamSubId ?? this.steamSubId,
       epicOfferId: epicOfferId,

@@ -114,12 +114,30 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     }
     if (widget.mode == WebViewFlowMode.guidedClaim &&
         widget.dropToClaim != null) {
-      final lower = widget.dropToClaim!.claimUrl.toLowerCase();
+      final drop = widget.dropToClaim!;
+      final lowerUrl = drop.claimUrl.toLowerCase();
+      final lowerSource = '${drop.source} ${drop.title}'.toLowerCase();
       for (final p in ClaimPortalSite.allPortals) {
         final host = Uri.tryParse(p.domainCheck)?.host ?? '';
-        if (host.isNotEmpty && lower.contains(host.replaceFirst('www.', ''))) {
+        if (host.isNotEmpty &&
+            lowerUrl.contains(host.replaceFirst('www.', ''))) {
           return p;
         }
+      }
+      if (lowerSource.contains('itch')) return ClaimPortalSite.byId('itch');
+      if (lowerSource.contains('prime') || lowerSource.contains('amazon')) {
+        return ClaimPortalSite.byId('prime');
+      }
+      if (drop.store == StorePlatform.gog) return ClaimPortalSite.byId('gog');
+      if (drop.store == StorePlatform.epic) return ClaimPortalSite.byId('epic');
+      if (drop.store == StorePlatform.steam) {
+        return ClaimPortalSite.byId('steam');
+      }
+      if (drop.store == StorePlatform.humble) {
+        return ClaimPortalSite.byId('humble');
+      }
+      if (drop.store == StorePlatform.fanatical) {
+        return ClaimPortalSite.byId('fanatical');
       }
     }
     return null;
@@ -263,6 +281,93 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
             _statusLabel = '${site.name} signed in ✓ — session kept saved';
           });
         }
+      }
+    } else if (widget.mode == WebViewFlowMode.guidedClaim &&
+        widget.dropToClaim != null) {
+      final activeSite = _activePortalSite;
+      if (activeSite != null) {
+        final cookies = await _bridge
+            .getWebViewCookiesForUrls(activeSite.effectiveCookieUrls);
+        if (cookies.isNotEmpty &&
+            AppState.looksLikeAuthenticatedCookies(activeSite.id, cookies)) {
+          await widget.appState
+              .markPortalLinked(activeSite.id, true, cookies: cookies);
+        }
+      }
+      if (!_isAuthGateUrl(url) && _controller != null) {
+        await Future.delayed(const Duration(milliseconds: 900));
+        if (!mounted || _completed) return;
+        try {
+          final resRaw = await _controller!.runJavaScriptReturningResult('''
+            (function() {
+              try {
+                var href = (window.location.href || '').toLowerCase();
+                var text = (document.body ? document.body.innerText : '').toLowerCase();
+                var alreadyClaimed =
+                  href.includes('/thankyou') ||
+                  href.includes('order-complete') ||
+                  text.includes('already in your library') ||
+                  text.includes('added to your library') ||
+                  text.includes('you own this game') ||
+                  text.includes('thanks for your order') ||
+                  text.includes('thank you for purchasing');
+
+                var epicBtn = document.querySelector('[data-testid="purchase-cta-button"]');
+                if (epicBtn) {
+                  var bTxt = (epicBtn.innerText || '').trim().toUpperCase();
+                  if (bTxt === 'IN LIBRARY' || bTxt === 'OWNED') {
+                    alreadyClaimed = true;
+                  } else if (bTxt === 'GET' || bTxt === 'CLAIM') {
+                    epicBtn.click();
+                    return JSON.stringify({ clicked: true, claimed: false });
+                  }
+                }
+
+                if (!alreadyClaimed && href.includes('gog.com')) {
+                  var gogBtn = document.querySelector('.giveaway-banner__button, [ng-click*="claim"], a[href*="/giveaway/claim"]');
+                  if (gogBtn) {
+                    gogBtn.click();
+                    return JSON.stringify({ clicked: true, claimed: false });
+                  }
+                }
+
+                if (!alreadyClaimed && href.includes('itch.io')) {
+                  var itchClaim = document.querySelector('a.claim_to_account_btn, .claim_btn');
+                  if (itchClaim) {
+                    itchClaim.click();
+                    return JSON.stringify({ clicked: true, claimed: false });
+                  }
+                }
+
+                return JSON.stringify({ clicked: false, claimed: alreadyClaimed });
+              } catch (e) {
+                return JSON.stringify({ clicked: false, claimed: false });
+              }
+            })();
+          ''');
+          final info = _decodeJsJson(resRaw.toString());
+          if (info['claimed'] == true && mounted && !_completed) {
+            _completed = true;
+            await _bridge.flushWebViewCookies();
+            await widget.appState
+                .markEpicDropManuallyClaimed(widget.dropToClaim!);
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Claimed "${widget.dropToClaim!.title}" straight into your ${widget.dropToClaim!.store.label} account ✓',
+                  ),
+                ),
+              );
+              Navigator.of(context).pop(true);
+            }
+          } else if (info['clicked'] == true && mounted) {
+            setState(() {
+              _statusLabel =
+                  'Auto-advancing free claim — confirm order if prompted';
+            });
+          }
+        } catch (_) {}
       }
     }
   }
@@ -426,6 +531,25 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         }
       } catch (_) {}
 
+      final licenseNames = <String>[];
+      try {
+        await _controller!.loadRequest(
+          Uri.parse('https://store.steampowered.com/account/licenses/'),
+        );
+        await Future.delayed(const Duration(milliseconds: 900));
+        final licHtmlRaw = await _controller!.runJavaScriptReturningResult(
+            'document.body ? document.body.innerHTML : ""');
+        var licHtml = licHtmlRaw.toString();
+        if (licHtml.startsWith('"') && licHtml.endsWith('"')) {
+          try {
+            licHtml = jsonDecode(licHtml) as String;
+          } catch (_) {}
+        }
+        licenseNames.addAll(
+          SteamService.parseAccountLicenseNamesHtml(licHtml),
+        );
+      } catch (_) {}
+
       final refreshedStoreCookies =
           await _bridge.getWebViewCookies('https://store.steampowered.com');
       final finalCookies = {...mergedCookies, ...refreshedStoreCookies};
@@ -434,6 +558,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         cookies: finalCookies,
         extractedGames: extractedGames,
         ownedAppIdsFromDynamicStore: ownedAppIds,
+        licenseNames: licenseNames,
         detectedName: parsed['name']?.toString(),
         detectedAvatar: parsed['avatar']?.toString(),
       );

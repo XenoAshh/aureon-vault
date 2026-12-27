@@ -154,12 +154,15 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
         return;
       }
 
+      final targetDrop = (res.resolvedUrl != null && res.resolvedUrl!.isNotEmpty)
+          ? widget.drop!.copyWith(claimUrl: res.resolvedUrl)
+          : widget.drop!;
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => AccountWebViewScreen(
             mode: WebViewFlowMode.guidedClaim,
             appState: widget.appState,
-            dropToClaim: widget.drop,
+            dropToClaim: targetDrop,
           ),
         ),
       );

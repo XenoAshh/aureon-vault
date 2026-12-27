@@ -778,6 +778,95 @@ class DealsService {
     );
   }
 
+  /// Resolves GamerPower redirect links (`gamerpower.com/open/...`) directly to the real store giveaway page (GOG, Itch.io, Epic, Steam, Fanatical, Humble).
+  Future<String> resolveDirectClaimUrl(String rawUrl) async {
+    if (rawUrl.isEmpty) return rawUrl;
+    final lower = rawUrl.toLowerCase();
+    if (!lower.contains('gamerpower.com')) return rawUrl;
+
+    final startUri = Uri.tryParse(rawUrl);
+    if (startUri == null) return rawUrl;
+    var current = startUri;
+    try {
+      for (var hop = 0; hop < 5; hop++) {
+        final req = http.Request('GET', current)
+          ..followRedirects = false
+          ..headers.addAll({
+            ..._headers,
+            'Accept': 'text/html,*/*;q=0.8',
+          });
+        final streamed =
+            await _client.send(req).timeout(const Duration(seconds: 7));
+        await streamed.stream.drain<void>();
+        final loc = streamed.headers['location'];
+        if (loc != null &&
+            loc.isNotEmpty &&
+            streamed.statusCode >= 300 &&
+            streamed.statusCode < 400) {
+          final next = current.resolve(loc);
+          current = next;
+          if (!next.host.toLowerCase().contains('gamerpower.com')) {
+            return next.toString();
+          }
+          continue;
+        }
+        break;
+      }
+    } catch (_) {}
+    return current.toString();
+  }
+
+  /// Attempts direct 1-tap GOG giveaway claim using the user's saved GOG website session cookies.
+  Future<({bool claimed, bool alreadyOwned, String message})>
+      attemptDirectGogClaim(Map<String, String> cookies) async {
+    if (cookies.isEmpty) {
+      return (
+        claimed: false,
+        alreadyOwned: false,
+        message: 'Sign in to GOG.com first to auto-claim giveaways.',
+      );
+    }
+    try {
+      final cookieHeader =
+          cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      final resp = await _client
+          .get(
+            Uri.parse('https://www.gog.com/giveaway/claim'),
+            headers: {
+              'User-Agent': _userAgent,
+              'Cookie': cookieHeader,
+              'Referer': 'https://www.gog.com/',
+              'Accept': 'application/json, text/plain, */*',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+      final body = resp.body.toLowerCase();
+      if (resp.statusCode == 201 ||
+          resp.statusCode == 200 &&
+              (body == '{}' ||
+                  body.contains('"claimed":true') ||
+                  body.contains('success'))) {
+        return (
+          claimed: true,
+          alreadyOwned: false,
+          message: 'Claimed directly to your GOG.com account!',
+        );
+      }
+      if (resp.statusCode == 409 || body.contains('already')) {
+        return (
+          claimed: false,
+          alreadyOwned: true,
+          message: 'Already claimed in your GOG.com library.',
+        );
+      }
+    } catch (_) {}
+    return (
+      claimed: false,
+      alreadyOwned: false,
+      message: 'Opening GOG giveaway in your logged-in session...',
+    );
+  }
+
   StorePlatform _detectStoreFromText(String text) {
     final lower = text.toLowerCase();
     if (lower.contains('epic')) return StorePlatform.epic;

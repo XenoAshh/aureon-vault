@@ -23,12 +23,14 @@ class SingleDropClaimOutcome {
   final bool claimed;
   final bool alreadyOwned;
   final bool openWebView;
+  final String? resolvedUrl;
   final String message;
 
   const SingleDropClaimOutcome({
     this.claimed = false,
     this.alreadyOwned = false,
     this.openWebView = false,
+    this.resolvedUrl,
     required this.message,
   });
 }
@@ -1056,6 +1058,7 @@ class AppState extends ChangeNotifier {
     required Map<String, String> cookies,
     required List<LibraryGame> extractedGames,
     required List<String> ownedAppIdsFromDynamicStore,
+    List<String> licenseNames = const [],
     String? detectedName,
     String? detectedAvatar,
   }) async {
@@ -1087,17 +1090,30 @@ class AppState extends ChangeNotifier {
         ownedSet = await _steam.fetchOwnedAppIds(cookies);
       }
 
-      final mergedSteam = <String, LibraryGame>{};
-      for (final g in extractedGames) {
+      final normalizedLicenses = licenseNames
+          .map(SteamService.normalizeLicenseTitle)
+          .where((e) => e.length >= 2)
+          .toSet();
+      if (normalizedLicenses.isEmpty && cookies.isNotEmpty) {
+        normalizedLicenses
+            .addAll(await _steam.fetchAccountLicenseNormalizedNames(cookies));
+      }
+
+      bool isOwnedAccountGame(LibraryGame g) {
         final appId = g.steamAppId?.trim() ?? '';
         if (appId.isEmpty ||
             ContentFilterService.isSuspiciousOfferTitle(g.title)) {
-          continue;
+          return false;
         }
-        // When `rgOwnedApps` is available from dynamicstore/userdata, keep ONLY directly owned licenses (excludes Steam Family shared games).
-        if (ownedSet.isNotEmpty && !ownedSet.contains(appId)) {
-          continue;
-        }
+        if (ownedSet.isEmpty && normalizedLicenses.isEmpty) return true;
+        if (ownedSet.contains(appId)) return true;
+        return SteamService.titleMatchesLicenseSet(
+            g.title, normalizedLicenses);
+      }
+
+      final mergedSteam = <String, LibraryGame>{};
+      for (final g in extractedGames) {
+        if (!isOwnedAccountGame(g)) continue;
         mergedSteam[g.id] = g;
       }
 
@@ -1108,14 +1124,7 @@ class AppState extends ChangeNotifier {
           fallbackApiKey: _steamAccount.steamApiKey,
         );
         for (final g in directGames) {
-          final appId = g.steamAppId?.trim() ?? '';
-          if (appId.isEmpty ||
-              ContentFilterService.isSuspiciousOfferTitle(g.title)) {
-            continue;
-          }
-          if (ownedSet.isNotEmpty && !ownedSet.contains(appId)) {
-            continue;
-          }
+          if (!isOwnedAccountGame(g)) continue;
           mergedSteam.putIfAbsent(g.id, () => g);
         }
       }
@@ -1639,10 +1648,56 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      // Open guided WebView directly so user can complete/confirm in-app using their signed-in portal session
-      return const SingleDropClaimOutcome(
+      if (drop.store == StorePlatform.gog && isPortalLinked('gog')) {
+        final gogCookies = _portalCookies['gog'] ?? const {};
+        final gogOutcome = await _dealsService.attemptDirectGogClaim(gogCookies);
+        if (gogOutcome.claimed) {
+          final claimedDrop = drop.copyWith(
+            status: DropClaimStatus.claimed,
+            statusNote: gogOutcome.message,
+            claimedAt: DateTime.now(),
+          );
+          _replaceDrop(claimedDrop);
+          _recordClaimedToLibrary(claimedDrop);
+          await _appendLog(
+            ClaimLogEntry(
+              id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
+              title: drop.title,
+              store: StorePlatform.gog,
+              timestamp: DateTime.now(),
+              outcome: 'claimed',
+              message: gogOutcome.message,
+              worthUsd: drop.worthUsd,
+              url: drop.claimUrl,
+            ),
+          );
+          await _storage.saveDrops(_freeDrops);
+          await _syncToNativeBridge();
+          return SingleDropClaimOutcome(
+            claimed: true,
+            message: gogOutcome.message,
+          );
+        } else if (gogOutcome.alreadyOwned) {
+          _replaceDrop(drop.copyWith(
+            status: DropClaimStatus.alreadyOwned,
+            statusNote: gogOutcome.message,
+          ));
+          await _storage.saveDrops(_freeDrops);
+          return SingleDropClaimOutcome(
+            alreadyOwned: true,
+            message: gogOutcome.message,
+          );
+        }
+      }
+
+      // Resolve GamerPower redirect URLs directly to GOG/Itch/Epic/Fanatical/Humble so saved website login goes straight in!
+      final directUrl = _networkEnabled
+          ? await _dealsService.resolveDirectClaimUrl(drop.claimUrl)
+          : drop.claimUrl;
+      return SingleDropClaimOutcome(
         openWebView: true,
-        message: 'Opening store claim page...',
+        resolvedUrl: directUrl,
+        message: 'Opening ${drop.store.label} claim page...',
       );
     } finally {
       _claimingDropIds.remove(drop.id);
@@ -1731,6 +1786,45 @@ class AppState extends ChangeNotifier {
             updated.add(drop.copyWith(
               status: DropClaimStatus.needsVerify,
               statusNote: 'Sign in to Steam to auto-claim free games.',
+            ));
+          }
+        } else if (drop.store == StorePlatform.gog &&
+            _settings.watchGogGiveaways &&
+            isPortalLinked('gog')) {
+          final gogRes = await _dealsService
+              .attemptDirectGogClaim(_portalCookies['gog'] ?? const {});
+          if (gogRes.claimed) {
+            claimedCount++;
+            newlyClaimedTitles.add(drop.title);
+            final claimedDrop = drop.copyWith(
+              status: DropClaimStatus.claimed,
+              statusNote: gogRes.message,
+              claimedAt: DateTime.now(),
+            );
+            updated.add(claimedDrop);
+            _recordClaimedToLibrary(claimedDrop);
+            await _appendLog(
+              ClaimLogEntry(
+                id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
+                title: drop.title,
+                store: StorePlatform.gog,
+                timestamp: DateTime.now(),
+                outcome: 'claimed',
+                message: gogRes.message,
+                worthUsd: drop.worthUsd,
+                url: drop.claimUrl,
+              ),
+            );
+          } else if (gogRes.alreadyOwned) {
+            updated.add(drop.copyWith(
+              status: DropClaimStatus.alreadyOwned,
+              statusNote: gogRes.message,
+            ));
+          } else {
+            needsVerifyCount++;
+            updated.add(drop.copyWith(
+              status: DropClaimStatus.needsVerify,
+              statusNote: 'GOG signed in ✓ — tap Claim to finish giveaway.',
             ));
           }
         } else if (drop.store == StorePlatform.epic && _settings.epicAutoClaim) {

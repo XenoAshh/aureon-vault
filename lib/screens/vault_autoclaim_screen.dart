@@ -594,12 +594,16 @@ class VaultAutoClaimScreen extends StatelessWidget {
                     final res = await appState.claimSingleDrop(drop);
                     if (res.openWebView) {
                       if (!context.mounted) return;
+                      final targetDrop =
+                          (res.resolvedUrl != null && res.resolvedUrl!.isNotEmpty)
+                              ? drop.copyWith(claimUrl: res.resolvedUrl)
+                              : drop;
                       await nav.push(
                         MaterialPageRoute(
                           builder: (_) => AccountWebViewScreen(
                             mode: WebViewFlowMode.guidedClaim,
                             appState: appState,
-                            dropToClaim: drop,
+                            dropToClaim: targetDrop,
                           ),
                         ),
                       );
