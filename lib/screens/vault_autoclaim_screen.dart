@@ -289,32 +289,46 @@ class VaultAutoClaimScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          // Live Claimed Games & Savings Counter Strip
-          GlossyGlassCard(
-            borderRadius: 24,
-            highlight: true,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                _StatBadge(
-                  value: '${appState.claimedGamesCount}',
-                  label: 'Games Claimed',
-                  color: AureonColors.emeraldClaim,
+          // Modular 3-Cell Glassy Bento Claimed & Savings Strip
+          Row(
+            children: [
+              Expanded(
+                child: BentoGlassTile(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  child: _StatBadge(
+                    value: '${appState.claimedGamesCount}',
+                    label: 'Games Claimed',
+                    color: AureonColors.emeraldClaim,
+                  ),
                 ),
-                const SizedBox(width: 12),
-                _StatBadge(
-                  value: '${activeDrops.length}',
-                  label: 'Live Free',
-                  color: AureonColors.champagne,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: BentoGlassTile(
+                  highlight: true,
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  child: _StatBadge(
+                    value: '${activeDrops.length}',
+                    label: 'Live Free',
+                    color: AureonColors.champagne,
+                  ),
                 ),
-                const SizedBox(width: 12),
-                _StatBadge(
-                  value: CurrencyFormatter.formatInr(appState.totalSavedInr),
-                  label: 'Total Saved',
-                  color: AureonColors.ivoryText,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: BentoGlassTile(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  child: _StatBadge(
+                    value: CurrencyFormatter.formatInr(appState.totalSavedInr),
+                    label: 'Total Saved',
+                    color: AureonColors.ivoryText,
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
 
@@ -820,28 +834,32 @@ class _StatBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
             value,
             style: TextStyle(
               fontFamily: 'Outfit',
-              fontSize: 22,
+              fontSize: 20,
               fontWeight: FontWeight.w500,
               color: color,
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              color: AureonColors.warmGrey,
-            ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 11,
+            color: AureonColors.warmGrey,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

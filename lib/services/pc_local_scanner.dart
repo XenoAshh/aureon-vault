@@ -11,15 +11,19 @@ class PcLocalScanner {
   static bool get isWindowsDesktop =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
-  static Future<List<LibraryGame>> scanLocalInstalledGames() async {
+  static Future<List<LibraryGame>> scanLocalInstalledGames({
+    String? steamId64,
+  }) async {
     if (!isWindowsDesktop) return [];
     final games = <LibraryGame>[];
-    games.addAll(await _scanSteamLocal());
+    games.addAll(await _scanSteamLocal(ownerSteamId64: steamId64));
     games.addAll(await _scanEpicLocal());
     return games;
   }
 
-  static Future<List<LibraryGame>> _scanSteamLocal() async {
+  static Future<List<LibraryGame>> _scanSteamLocal({
+    String? ownerSteamId64,
+  }) async {
     final results = <LibraryGame>[];
     final steamRoot = await _findSteamRoot();
     if (steamRoot == null) return results;
@@ -60,9 +64,20 @@ class PcLocalScanner {
             final acf = await ent.readAsString();
             final appId = RegExp(r'"appid"\s+"(\d+)"').firstMatch(acf)?.group(1);
             final title = RegExp(r'"name"\s+"([^"]+)"').firstMatch(acf)?.group(1);
+            final lastOwner =
+                RegExp(r'"LastOwner"\s+"(\d+)"').firstMatch(acf)?.group(1);
             if (appId == null || title == null || title.isEmpty) continue;
             // Skip Steamworks Common Redistributables (228980)
             if (appId == '228980') continue;
+            // Skip Steam Family shared local manifests owned by another user when linked SteamID64 is known
+            if (ownerSteamId64 != null &&
+                ownerSteamId64.isNotEmpty &&
+                lastOwner != null &&
+                lastOwner.isNotEmpty &&
+                lastOwner != '0' &&
+                lastOwner != ownerSteamId64) {
+              continue;
+            }
             if (!seenAppIds.add(appId)) continue;
 
             final g = SteamService.buildSteamLibraryGame(

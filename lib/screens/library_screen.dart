@@ -164,118 +164,16 @@ class LibraryScreen extends StatelessWidget {
                               'Library',
                               style: Theme.of(context).textTheme.displayLarge,
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 2),
                             Text(
                               appState.allLibraryGames.isEmpty
                                   ? 'Connect Steam & Epic to unify your games'
-                                  : '${appState.allLibraryGames.length} Games • $steamCount Steam • $epicCount Epic${appState.installedPcCount > 0 ? ' • ${appState.installedPcCount} Installed' : ''}',
+                                  : '${appState.allLibraryGames.length} Owned • $steamCount Steam • $epicCount Epic${appState.installedPcCount > 0 ? ' • ${appState.installedPcCount} Installed' : ''}',
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
                           ],
                         ),
                       ),
-                      if (appState.isWindowsPc)
-                        GestureDetector(
-                          onTap: () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            final count = await appState.syncPcLocalGames();
-                            if (context.mounted) {
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Synced $count installed PC games from Steam & Epic!',
-                                  ),
-                                ),
-                              );
-                            }
-                          },
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            margin: const EdgeInsets.only(right: 8),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AureonColors.obsidianElevated,
-                              border: Border.all(
-                                  color: AureonColors.emeraldClaim
-                                      .withValues(alpha: 0.6)),
-                            ),
-                            child: const Icon(
-                              Icons.computer_rounded,
-                              size: 18,
-                              color: AureonColors.emeraldClaim,
-                            ),
-                          ),
-                        ),
-                      if (appState.steamAccount.isConnected ||
-                          appState.epicAccount.isConnected)
-                        GestureDetector(
-                          onTap: () async {
-                            if (appState.syncingLibrary) return;
-                            final messenger = ScaffoldMessenger.of(context);
-                            final res =
-                                await appState.resyncConnectedLibraries();
-                            await appState.resolveMissingLibraryArtwork();
-                            if (context.mounted) {
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    (res.steamSynced > 0 || res.epicSynced > 0)
-                                        ? 'Synced ${appState.allLibraryGames.length} owned games cleanly!'
-                                        : 'No new titles via background sync — tap Re-Sync Portal if your profile is private or session expired.',
-                                  ),
-                                ),
-                              );
-                            }
-                          },
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            margin: const EdgeInsets.only(right: 8),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AureonColors.obsidianElevated,
-                              border: Border.all(
-                                  color: AureonColors.borderChampagne),
-                            ),
-                            child: Icon(
-                              Icons.sync_rounded,
-                              size: 18,
-                              color: appState.syncingLibrary
-                                  ? AureonColors.warmGrey
-                                  : AureonColors.champagne,
-                            ),
-                          ),
-                        ),
-                      if (games.isNotEmpty)
-                        GestureDetector(
-                          onTap: () {
-                            final pick = appState.pickRandomLibraryGame();
-                            if (pick != null) {
-                              GameDetailSheet.open(
-                                context,
-                                appState: appState,
-                                libraryGame: pick,
-                              );
-                            }
-                          },
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            margin: const EdgeInsets.only(right: 8),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AureonColors.obsidianElevated,
-                              border: Border.all(
-                                  color: AureonColors.borderChampagne),
-                            ),
-                            child: const Icon(
-                              Icons.casino_outlined,
-                              size: 18,
-                              color: AureonColors.champagne,
-                            ),
-                          ),
-                        ),
                       PopupMenuButton<LibrarySort>(
                         color: AureonColors.obsidianElevated,
                         onSelected: appState.setLibrarySort,
@@ -334,9 +232,172 @@ class LibraryScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  if (appState.allLibraryGames.isNotEmpty ||
+                      appState.steamAccount.isConnected ||
+                      appState.epicAccount.isConnected) ...[
+                    const SizedBox(height: 14),
+                    Builder(
+                      builder: (ctx) {
+                        final worth = appState.computeLibraryWorthBreakdown();
+                        return IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: BentoGlassTile(
+                                  highlight: true,
+                                  onTap: () =>
+                                      _showLibraryWorthDialog(ctx, worth),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(11),
+                                          color: AureonColors.champagne
+                                              .withValues(alpha: 0.14),
+                                        ),
+                                        child: const Icon(
+                                          Icons.diamond_outlined,
+                                          size: 18,
+                                          color: AureonColors.champagne,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              worth.totalValueInr > 0
+                                                  ? CurrencyFormatter.formatInr(
+                                                      worth.totalValueInr)
+                                                  : '${appState.allLibraryGames.length} Titles',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontFamily: 'Outfit',
+                                                fontSize: 17,
+                                                fontWeight: FontWeight.w500,
+                                                color:
+                                                    AureonColors.champagneLight,
+                                              ),
+                                            ),
+                                            Text(
+                                              worth.totalValueInr > 0
+                                                  ? 'Vault Worth • ${appState.totalHoursPlayed}h'
+                                                  : 'Tap for Vault Worth ₹',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: AureonColors.warmGrey,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                flex: 2,
+                                child: BentoGlassTile(
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceEvenly,
+                                    children: [
+                                      if (appState.steamAccount.isConnected ||
+                                          appState.epicAccount.isConnected)
+                                        _BentoMiniAction(
+                                          icon: Icons.sync_rounded,
+                                          label: appState.syncingLibrary
+                                              ? 'Wait'
+                                              : 'Sync',
+                                          color: appState.syncingLibrary
+                                              ? AureonColors.warmGrey
+                                              : AureonColors.emeraldClaim,
+                                          onTap: () async {
+                                            if (appState.syncingLibrary) return;
+                                            final messenger =
+                                                ScaffoldMessenger.of(context);
+                                            final res = await appState
+                                                .resyncConnectedLibraries();
+                                            await appState
+                                                .resolveMissingLibraryArtwork();
+                                            if (context.mounted) {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    (res.steamSynced > 0 ||
+                                                            res.epicSynced > 0)
+                                                        ? 'Synced ${appState.allLibraryGames.length} owned games cleanly!'
+                                                        : 'Background sync found 0 new Steam titles — tap Sync Owned Steam Library below if needed.',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      if (appState.isWindowsPc)
+                                        _BentoMiniAction(
+                                          icon: Icons.computer_rounded,
+                                          label: 'PC',
+                                          color: AureonColors.steamAccent,
+                                          onTap: () async {
+                                            final messenger =
+                                                ScaffoldMessenger.of(context);
+                                            final count = await appState
+                                                .syncPcLocalGames();
+                                            if (context.mounted) {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Synced $count installed PC games!',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        )
+                                      else if (games.isNotEmpty)
+                                        _BentoMiniAction(
+                                          icon: Icons.casino_outlined,
+                                          label: 'Pick',
+                                          color: AureonColors.champagne,
+                                          onTap: () {
+                                            final pick = appState
+                                                .pickRandomLibraryGame();
+                                            if (pick != null) {
+                                              GameDetailSheet.open(
+                                                context,
+                                                appState: appState,
+                                                libraryGame: pick,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 14),
                   GlossyGlassCard(
-                    borderRadius: 28,
+                    borderRadius: 24,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                     child: TextField(
@@ -807,6 +868,53 @@ class _WorthBreakdownRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _BentoMiniAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _BentoMiniAction({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color.withValues(alpha: 0.14),
+              border: Border.all(color: color.withValues(alpha: 0.35)),
+            ),
+            child: Icon(icon, size: 15, color: color),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: AureonColors.ivoryText,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

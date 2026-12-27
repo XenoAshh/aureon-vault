@@ -181,8 +181,8 @@ void main() {
     // Switch to Deals tab
     await tester.tap(find.text('Deals'));
     await tester.pump(const Duration(milliseconds: 250));
-    expect(
-        find.text('Deepest discounts across 35+ online stores'), findsOneWidget);
+    expect(find.text('Deepest discounts in INR ₹ across 35+ online stores'),
+        findsOneWidget);
 
     // Switch to Auto-Claim Vault tab
     await tester.tap(find.text('Auto-Claim'));
@@ -484,6 +484,67 @@ void main() {
       state.allLibraryGames.any((g) => g.title.contains('%')),
       isFalse,
     );
+    state.dispose();
+  });
+
+  test(
+      'SteamService and AppState exclude Steam Family Shared entries and Store category tags',
+      () async {
+    expect(ContentFilterService.isSuspiciousOfferTitle('Metroidvania'), isTrue);
+
+    const familyHtml = '''
+      <div id="gameslist_config" data-profile-gameslist="{&quot;rgGames&quot;:[{&quot;appid&quot;:730,&quot;name&quot;:&quot;Counter-Strike 2&quot;,&quot;playtime_forever&quot;:45},{&quot;appid&quot;:1245620,&quot;name&quot;:&quot;ELDEN RING&quot;,&quot;family_shared&quot;:true,&quot;playtime_forever&quot;:120},{&quot;appid&quot;:1091500,&quot;name&quot;:&quot;Cyberpunk 2077&quot;,&quot;lender_steamid&quot;:&quot;76561198000000001&quot;,&quot;playtime_forever&quot;:15}]}"></div>
+    ''';
+    final parsed = SteamService.parseSteamGamesListConfigHtml(familyHtml);
+    expect(parsed.length, 1);
+    expect(parsed.first.title, 'Counter-Strike 2');
+
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState();
+    await state.initialize(startBackgroundTasks: false);
+
+    // Cross-filtering via dynamicstore rgOwnedApps excludes family-shared game even if flag omitted
+    await state.completeSteamWebViewAuth(
+      cookies: const {},
+      extractedGames: [
+        SteamService.buildSteamLibraryGame(
+            appId: '730', title: 'Counter-Strike 2'),
+        SteamService.buildSteamLibraryGame(
+            appId: '1245620', title: 'Borrowed Family Game'),
+      ],
+      ownedAppIdsFromDynamicStore: const ['730'],
+    );
+    expect(state.allLibraryGames.map((g) => g.title).toList(),
+        equals(['Counter-Strike 2']));
+    state.dispose();
+  });
+
+  testWidgets('PC DesktopMarketWatchRail renders Historical-Low Radar cleanly',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({
+      'aureon_deals_v1': '''[
+        {"dealId":"d1","title":"Hollow Knight","storeName":"Steam","storeId":"1","storePlatform":"steam","salePrice":3.0,"normalPrice":15.0,"savingsPercent":80,"thumbUrl":"","headerUrl":"","dealUrl":"","steamAppId":"367520","currencySymbol":"₹","salePriceInrOverride":265.0,"normalPriceInrOverride":1325.0}
+      ]''',
+    });
+
+    final state = AppState();
+    await state.initialize(startBackgroundTasks: false);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DesktopMarketWatchRail(
+            appState: state,
+            onOpenCustomLookup: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('PC Market Terminal'), findsOneWidget);
+    expect(find.text('Historical-Low Radar (Tap to Chart)'), findsOneWidget);
+    expect(find.text('-80%'), findsOneWidget);
     state.dispose();
   });
 }

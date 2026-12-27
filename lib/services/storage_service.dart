@@ -351,4 +351,16 @@ class StorageService {
       return false;
     }
   }
+
+  static const _kSteamCleanV15 = 'aureon_steam_clean_v15_v1';
+
+  Future<bool> hasSteamCleanV15() async {
+    final prefs = await _prefs;
+    return prefs.getBool(_kSteamCleanV15) ?? false;
+  }
+
+  Future<void> setSteamCleanV15(bool done) async {
+    final prefs = await _prefs;
+    await prefs.setBool(_kSteamCleanV15, done);
+  }
 }

@@ -330,8 +330,26 @@ class AppState extends ChangeNotifier {
     // Purge any poisoned store discount/offer cards (-90%, -25%, -, etc.) from Library
     // and capture their Steam App IDs so active discounts transfer cleanly into Deals.
     final quarantinedOfferAppIds = await sanitizeLibraryAndExtractOfferIds();
+    var forcedSteamV15Reset = false;
 
     if (startBackgroundTasks) {
+      if (!await _storage.hasSteamCleanV15()) {
+        final beforeCount = _library.length;
+        _library.removeWhere((g) =>
+            g.store == StorePlatform.steam &&
+            !g.installedOnPc &&
+            !g.claimedViaSentinel);
+        if (_library.length != beforeCount) {
+          forcedSteamV15Reset = true;
+          final steamRemaining =
+              _library.where((g) => g.store == StorePlatform.steam).length;
+          _steamAccount = _steamAccount.copyWith(gameCount: steamRemaining);
+          await _storage.saveAccount(_steamAccount);
+          await _storage.saveLibrary(_library);
+        }
+        await _storage.setSteamCleanV15(true);
+      }
+
       await _reconcilePortalCookies();
       final nativeLogs = await _bridge.pullNativeClaimLogs();
       if (nativeLogs.isNotEmpty) {
@@ -363,7 +381,8 @@ class AppState extends ChangeNotifier {
       unawaited(
         _migrateAndResyncStartup(
           quarantinedOfferAppIds,
-          hadQuarantinedOffers: quarantinedOfferAppIds.isNotEmpty,
+          hadQuarantinedOffers:
+              quarantinedOfferAppIds.isNotEmpty || forcedSteamV15Reset,
         ),
       );
       unawaited(syncPcLocalGames());
@@ -948,10 +967,16 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
-  /// Windows PC (.exe): scans locally downloaded Steam & Epic Games folders and merges them in!
+  /// Windows PC (.exe): scans locally downloaded Steam & Epic Games folders (excluding Steam Family shared titles) and merges them in.
   Future<int> syncPcLocalGames() async {
     if (!PcLocalScanner.isWindowsDesktop) return 0;
-    final localGames = await PcLocalScanner.scanLocalInstalledGames();
+    final ownerId = _steam.extractSteamId64FromCookie(
+          _steamCookies['steamLoginSecure'],
+        ) ??
+        _steamAccount.accountId;
+    final localGames = await PcLocalScanner.scanLocalInstalledGames(
+      steamId64: ownerId.isNotEmpty ? ownerId : null,
+    );
     if (localGames.isEmpty) return 0;
 
     final byId = {for (final g in _library) g.id: g};
@@ -978,7 +1003,7 @@ class AppState extends ChangeNotifier {
 
   /// Enriches missing or unhashed artwork for ALL Epic & Steam library games so no cover is blank.
   Future<void> resolveMissingLibraryArtwork() async {
-    if (_resolvingArtwork || _library.isEmpty) return;
+    if (!_networkEnabled || _resolvingArtwork || _library.isEmpty) return;
     final targets = _library
         .where((g) => g.imageUrl.isEmpty || g.fallbackUrls.isEmpty)
         .take(50)
@@ -1054,11 +1079,26 @@ class AppState extends ChangeNotifier {
         if (avatar.isEmpty) avatar = summary.avatarUrl;
       }
 
+      var ownedSet = ownedAppIdsFromDynamicStore
+          .where((id) => RegExp(r'^\d+$').hasMatch(id.trim()))
+          .map((id) => id.trim())
+          .toSet();
+      if (ownedSet.isEmpty && cookies.isNotEmpty) {
+        ownedSet = await _steam.fetchOwnedAppIds(cookies);
+      }
+
       final mergedSteam = <String, LibraryGame>{};
       for (final g in extractedGames) {
-        if (!ContentFilterService.isSuspiciousOfferTitle(g.title)) {
-          mergedSteam[g.id] = g;
+        final appId = g.steamAppId?.trim() ?? '';
+        if (appId.isEmpty ||
+            ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+          continue;
         }
+        // When `rgOwnedApps` is available from dynamicstore/userdata, keep ONLY directly owned licenses (excludes Steam Family shared games).
+        if (ownedSet.isNotEmpty && !ownedSet.contains(appId)) {
+          continue;
+        }
+        mergedSteam[g.id] = g;
       }
 
       if (mergedSteam.length < 3 && (cookies.isNotEmpty || steamId.isNotEmpty)) {
@@ -1068,30 +1108,31 @@ class AppState extends ChangeNotifier {
           fallbackApiKey: _steamAccount.steamApiKey,
         );
         for (final g in directGames) {
-          if (!ContentFilterService.isSuspiciousOfferTitle(g.title)) {
-            mergedSteam.putIfAbsent(g.id, () => g);
+          final appId = g.steamAppId?.trim() ?? '';
+          if (appId.isEmpty ||
+              ContentFilterService.isSuspiciousOfferTitle(g.title)) {
+            continue;
           }
+          if (ownedSet.isNotEmpty && !ownedSet.contains(appId)) {
+            continue;
+          }
+          mergedSteam.putIfAbsent(g.id, () => g);
         }
       }
 
-      final missingIds = ownedAppIdsFromDynamicStore
+      final missingIds = ownedSet
           .where((id) => !mergedSteam.containsKey('steam_$id'))
           .toList();
       if (missingIds.isNotEmpty) {
-        final enriched = await _steam.enrichAppIds(missingIds, maxFetch: 90);
+        final enriched = await _steam.enrichAppIds(
+          missingIds,
+          maxFetch: 110,
+          onlyRealGames: true,
+        );
         for (final g in enriched) {
           if (!ContentFilterService.isSuspiciousOfferTitle(g.title)) {
             mergedSteam[g.id] = g;
           }
-        }
-        for (final id in missingIds.skip(90)) {
-          mergedSteam.putIfAbsent(
-            'steam_$id',
-            () => SteamService.buildSteamLibraryGame(
-              appId: id,
-              title: 'Steam App #$id',
-            ),
-          );
         }
       }
 
@@ -1119,14 +1160,18 @@ class AppState extends ChangeNotifier {
         await _storage.savePortalCookies('steam', cookies);
       }
       await _storage.saveLinkedPortals(_linkedPortals);
-      await _bridge.flushWebViewCookies();
-      await _syncToNativeBridge();
+      if (_networkEnabled) {
+        await _bridge.flushWebViewCookies();
+        await _syncToNativeBridge();
+      }
     } finally {
       _syncingLibrary = false;
       notifyListeners();
     }
-    unawaited(resolveMissingLibraryArtwork());
-    unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
+    if (_networkEnabled) {
+      unawaited(resolveMissingLibraryArtwork());
+      unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
+    }
   }
 
   Future<String?> connectSteamManual({

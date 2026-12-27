@@ -328,7 +328,7 @@ class GlossyGlassCard extends StatelessWidget {
   const GlossyGlassCard({
     super.key,
     required this.child,
-    this.borderRadius = 28,
+    this.borderRadius = 24,
     this.padding,
     this.highlight = false,
     this.useBlur = false,
@@ -347,24 +347,24 @@ class GlossyGlassCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         gradient: backgroundGradient ??
             LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
               colors: highlight
                   ? const [
-                      Color(0xEB2A2520),
-                      Color(0xF2171512),
-                      Color(0xFA100F0E),
+                      Color(0xEB27231E),
+                      Color(0xF2151311),
+                      Color(0xFA0C0B0A),
                     ]
                   : const [
-                      Color(0xE623201E),
-                      Color(0xEE151412),
-                      Color(0xF70E0D0C),
+                      Color(0xDE1E1C1A),
+                      Color(0xEB131210),
+                      Color(0xF70A0A09),
                     ],
             ),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x52000000),
-            blurRadius: 16,
+            color: Color(0x66000000),
+            blurRadius: 18,
             offset: Offset(0, 8),
           ),
         ],
@@ -375,7 +375,7 @@ class GlossyGlassCard extends StatelessWidget {
             top: 0,
             left: 16,
             right: 16,
-            height: 32,
+            height: 28,
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -386,7 +386,7 @@ class GlossyGlassCard extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0x22FFFFFF),
+                      Color(0x28FFFFFF),
                       Colors.transparent,
                     ],
                   ),
@@ -411,7 +411,7 @@ class GlossyGlassCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         child: useBlur
             ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                 child: cardSurface,
               )
             : cardSurface,
@@ -425,6 +425,35 @@ class GlossyGlassCard extends StatelessWidget {
         onTap!();
       },
       child: inner,
+    );
+  }
+}
+
+/// Modular dark-obsidian Bento cell with hairline glass sheen for compact stats & actions.
+class BentoGlassTile extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool highlight;
+  final EdgeInsetsGeometry padding;
+  final double borderRadius;
+
+  const BentoGlassTile({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.highlight = false,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    this.borderRadius = 22,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GlossyGlassCard(
+      borderRadius: borderRadius,
+      highlight: highlight,
+      padding: padding,
+      onTap: onTap,
+      child: child,
     );
   }
 }
@@ -1292,24 +1321,24 @@ class LauncherCoverCard extends StatelessWidget {
       },
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           color: AureonColors.obsidianElevated,
           border: Border.all(
             color: isInstalled
-                ? AureonColors.champagne.withValues(alpha: 0.65)
-                : AureonColors.borderSubtle,
-            width: isInstalled ? 1.1 : 0.8,
+                ? AureonColors.champagne.withValues(alpha: 0.72)
+                : const Color(0x24FFFFFF),
+            width: isInstalled ? 1.15 : 0.85,
           ),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 14,
-              offset: Offset(0, 7),
+              color: Color(0x78000000),
+              blurRadius: 16,
+              offset: Offset(0, 8),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(13.5),
+          borderRadius: BorderRadius.circular(15.2),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -1326,15 +1355,15 @@ class LauncherCoverCard extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Colors.black.withValues(alpha: 0.25),
+                      Colors.black.withValues(alpha: 0.28),
                       Colors.transparent,
-                      Colors.black.withValues(alpha: 0.86),
+                      const Color(0xEC070709),
                     ],
-                    stops: const [0.0, 0.48, 1.0],
+                    stops: const [0.0, 0.45, 1.0],
                   ),
                 ),
               ),
-              // Top-left circular store badge (Steam / Epic)
+              // Top-left smoked glass store badge (Steam / Epic)
               Positioned(
                 top: 7,
                 left: 7,
@@ -1342,11 +1371,11 @@ class LauncherCoverCard extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6.5, vertical: 3),
                   decoration: BoxDecoration(
-                    color: const Color(0xCC0C0B0A),
-                    borderRadius: BorderRadius.circular(12),
+                    color: const Color(0xDD0A0908),
+                    borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: storeColor.withValues(alpha: 0.5),
-                      width: 0.7,
+                      color: storeColor.withValues(alpha: 0.55),
+                      width: 0.75,
                     ),
                   ),
                   child: Row(

@@ -33,20 +33,27 @@ class DesktopRailSidebar extends StatelessWidget {
     final steamPct = (worth.steamValueInr / total).clamp(0.0, 1.0);
 
     return Container(
-      width: 268,
+      width: 282,
       margin: const EdgeInsets.fromLTRB(16, 12, 6, 16),
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(26),
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFF1B1815),
-            Color(0xFF0E0D0C),
+            Color(0xF01C1916),
+            Color(0xFA0C0B0A),
           ],
         ),
         border: Border.all(color: AureonColors.borderChampagne, width: 0.9),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 20,
+            offset: Offset(0, 10),
+          ),
+        ],
       ),
       child: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
@@ -447,9 +454,13 @@ class _DesktopPriceHistoryPanelState extends State<DesktopPriceHistoryPanel> {
                   strokeWidth: 1.6, color: AureonColors.champagne),
             ),
             SizedBox(width: 12),
-            Text(
-              'Loading live price history chart (PC Market Data)...',
-              style: TextStyle(fontSize: 12.5, color: AureonColors.warmGrey),
+            Expanded(
+              child: Text(
+                'Loading live price history chart (PC Market Data)...',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: AureonColors.warmGrey),
+              ),
             ),
           ],
         ),
@@ -479,20 +490,27 @@ class _DesktopPriceHistoryPanelState extends State<DesktopPriceHistoryPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              const Icon(Icons.candlestick_chart_rounded,
-                  size: 19, color: AureonColors.champagne),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Price History Trading Chart',
-                  style: TextStyle(
-                    fontFamily: 'Outfit',
-                    fontSize: 16,
-                    color: AureonColors.champagneLight,
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.candlestick_chart_rounded,
+                      size: 19, color: AureonColors.champagne),
+                  SizedBox(width: 8),
+                  Text(
+                    'Price History Trading Chart',
+                    style: TextStyle(
+                      fontFamily: 'Outfit',
+                      fontSize: 15.5,
+                      color: AureonColors.champagneLight,
+                    ),
                   ),
-                ),
+                ],
               ),
               Container(
                 padding:
@@ -787,4 +805,217 @@ class _PriceHistoryChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PriceHistoryChartPainter oldDelegate) =>
       oldDelegate.points != points || oldDelegate.lowInr != lowInr;
+}
+
+/// PC (.exe)-exclusive wide right-hand Bento Market Rail showing a live Price History Chart spotlight
+/// and the deepest All-Time Low Radar deals on desktop without cluttering mobile UI.
+class DesktopMarketWatchRail extends StatefulWidget {
+  final AppState appState;
+  final VoidCallback onOpenCustomLookup;
+
+  const DesktopMarketWatchRail({
+    super.key,
+    required this.appState,
+    required this.onOpenCustomLookup,
+  });
+
+  @override
+  State<DesktopMarketWatchRail> createState() => _DesktopMarketWatchRailState();
+}
+
+class _DesktopMarketWatchRailState extends State<DesktopMarketWatchRail> {
+  String? _selectedTitle;
+  String? _selectedAppId;
+  String? _selectedCsId;
+  double _currentInr = 0;
+  double _normalInr = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final topDeals = widget.appState.deals.take(4).toList();
+    final topOwned = widget.appState.allLibraryGames.take(2).toList();
+
+    final fallbackDeal = topDeals.isNotEmpty ? topDeals.first : null;
+    final fallbackOwned = topOwned.isNotEmpty ? topOwned.first : null;
+
+    final activeTitle = _selectedTitle ??
+        fallbackDeal?.title ??
+        fallbackOwned?.title ??
+        "Baldur's Gate 3";
+    final activeSteamId =
+        _selectedTitle != null ? _selectedAppId : fallbackDeal?.steamAppId ?? fallbackOwned?.steamAppId;
+    final activeCsId =
+        _selectedTitle != null ? _selectedCsId : fallbackDeal?.cheapSharkGameId;
+    final activeCurInr = _selectedTitle != null
+        ? _currentInr
+        : (fallbackDeal?.effectiveSaleInr ?? 0);
+    final activeNormInr = _selectedTitle != null
+        ? _normalInr
+        : (fallbackDeal?.effectiveNormalInr ?? 0);
+
+    return Container(
+      width: 332,
+      margin: const EdgeInsets.fromLTRB(6, 12, 16, 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xF01C1916),
+            Color(0xFA0C0B0A),
+          ],
+        ),
+        border: Border.all(color: AureonColors.borderSubtle, width: 0.9),
+      ),
+      child: ListView(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.candlestick_chart_rounded,
+                  size: 17, color: AureonColors.champagne),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'PC Market Terminal',
+                  style: TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 16,
+                    color: AureonColors.champagneLight,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: widget.onOpenCustomLookup,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    color: AureonColors.champagne.withValues(alpha: 0.14),
+                    border: Border.all(color: AureonColors.borderChampagne),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.search_rounded,
+                          size: 13, color: AureonColors.champagne),
+                      SizedBox(width: 4),
+                      Text(
+                        'Lookup',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: AureonColors.champagne,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          DesktopPriceHistoryPanel(
+            key: ValueKey('rail_${activeTitle}_${activeSteamId ?? ''}'),
+            appState: widget.appState,
+            title: activeTitle,
+            steamAppId: activeSteamId,
+            cheapSharkGameId: activeCsId,
+            currentInrHint: activeCurInr,
+            normalInrHint: activeNormInr,
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Historical-Low Radar (Tap to Chart)',
+            style: TextStyle(
+              fontFamily: 'Outfit',
+              fontSize: 13.5,
+              color: AureonColors.champagneLight,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (topDeals.isEmpty)
+            const BentoGlassTile(
+              padding: EdgeInsets.all(14),
+              borderRadius: 18,
+              child: Text(
+                'Refresh Deals to stream deepest ₹ price cuts.',
+                style: TextStyle(fontSize: 11.5, color: AureonColors.warmGrey),
+              ),
+            )
+          else
+            ...topDeals.map(
+              (d) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: BentoGlassTile(
+                  borderRadius: 18,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  highlight: activeTitle == d.title,
+                  onTap: () {
+                    setState(() {
+                      _selectedTitle = d.title;
+                      _selectedAppId = d.steamAppId;
+                      _selectedCsId = d.cheapSharkGameId;
+                      _currentInr = d.effectiveSaleInr;
+                      _normalInr = d.effectiveNormalInr;
+                    });
+                  },
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              d.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'Outfit',
+                                fontSize: 13,
+                                color: AureonColors.ivoryText,
+                              ),
+                            ),
+                            Text(
+                              '${d.storeName} • ${d.salePriceFormatted}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AureonColors.warmGrey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          color:
+                              AureonColors.emeraldClaim.withValues(alpha: 0.16),
+                        ),
+                        child: Text(
+                          '-${d.savingsPercent}%',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AureonColors.emeraldClaim,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

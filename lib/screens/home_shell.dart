@@ -178,6 +178,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
         final useDesktopSidebar = widget.appState.isWindowsPc &&
             MediaQuery.of(context).size.width >= 840;
+        final showMarketWatchRail = useDesktopSidebar &&
+            MediaQuery.of(context).size.width >= 1180;
 
         if (useDesktopSidebar) {
           return Scaffold(
@@ -206,6 +208,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
+                    if (showMarketWatchRail)
+                      DesktopMarketWatchRail(
+                        appState: widget.appState,
+                        onOpenCustomLookup: _openPcPriceLookupDialog,
+                      ),
                   ],
                 ),
               ),

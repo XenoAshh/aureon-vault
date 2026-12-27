@@ -76,12 +76,110 @@ class _DealsScreenState extends State<DealsScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Deepest discounts across 35+ online stores',
+                    'Deepest discounts in INR ₹ across 35+ online stores',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
-                  const SizedBox(height: 18),
+                  if (deals.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: BentoGlassTile(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            borderRadius: 18,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${deals.length}',
+                                  style: const TextStyle(
+                                    fontFamily: 'Outfit',
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                    color: AureonColors.champagneLight,
+                                  ),
+                                ),
+                                const Text(
+                                  'Live Deals',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: AureonColors.warmGrey,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: BentoGlassTile(
+                            highlight: true,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            borderRadius: 18,
+                            onTap: () => widget.appState
+                                .setDealTier(DealTierFilter.extreme90),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '-${deals.map((d) => d.savingsPercent).reduce((a, b) => a > b ? a : b)}%',
+                                  style: const TextStyle(
+                                    fontFamily: 'Outfit',
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                    color: AureonColors.emeraldClaim,
+                                  ),
+                                ),
+                                const Text(
+                                  'Peak Cut',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: AureonColors.warmGrey,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: BentoGlassTile(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            borderRadius: 18,
+                            onTap: () => widget.appState
+                                .setDealTier(DealTierFilter.under199),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${deals.where((d) => d.effectiveSaleInr <= 199).length}',
+                                  style: const TextStyle(
+                                    fontFamily: 'Outfit',
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                    color: AureonColors.champagne,
+                                  ),
+                                ),
+                                const Text(
+                                  'Under ₹199',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: AureonColors.warmGrey,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 14),
                   GlossyGlassCard(
-                    borderRadius: 28,
+                    borderRadius: 24,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
                     child: TextField(

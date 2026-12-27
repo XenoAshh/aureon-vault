@@ -325,12 +325,14 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
               if (/^(?:special\\s+offers?|winter\\s+sale|summer\\s+sale|store\\s+page|featured|view\\s+all)\$/i.test(s)) return true;
               return false;
             }
-            function pushGame(appid, name, playtime) {
-              var id = String(appid || '').trim();
-              var title = String(name || '').trim();
+            function pushGame(item, playtime) {
+              if (!item) return;
+              if (item.family_shared || item.is_borrowed || item.bIsBorrowed || item.shared || item.from_family || item.lender_steamid) return;
+              var id = String(item.appid || '').trim();
+              var title = String(item.name || '').trim();
               if (!/^\\d+\$/.test(id) || seen[id] || isBadTitle(title)) return;
               seen[id] = true;
-              games.push({ appid: id, name: title, playtime: Number(playtime || 0) });
+              games.push({ appid: id, name: title, playtime: Number(playtime || item.playtime_forever || 0) });
             }
 
             // 1. Authoritative React gameslist_config JSON (only present on owned /games page)
@@ -342,7 +344,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                   var cfg = JSON.parse(rawAttr);
                   var rg = cfg.rgGames || [];
                   for (var i = 0; i < rg.length; i++) {
-                    pushGame(rg[i].appid, rg[i].name, rg[i].playtime_forever || 0);
+                    pushGame(rg[i]);
                   }
                 } catch (_) {}
               }
@@ -358,7 +360,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                   try {
                     var parsed = JSON.parse(m[1]);
                     for (var k = 0; k < parsed.length; k++) {
-                      pushGame(parsed[k].appid, parsed[k].name, parsed[k].playtime_forever || 0);
+                      pushGame(parsed[k]);
                     }
                     if (games.length > 0) break;
                   } catch (_) {}

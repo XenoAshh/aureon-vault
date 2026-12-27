@@ -103,7 +103,7 @@ class ContentFilterService {
   static final RegExp _punctuationOnlyPattern = RegExp(r'^[-–—•·|/\s_+]+$');
 
   static final RegExp _promoLabelPattern = RegExp(
-    r'^(?:free(?:\s+to\s+play|\s+weekend)?|special\s+offers?|winter\s+sale|summer\s+sale|autumn\s+sale|spring\s+sale|daily\s+deal|midweek\s+deal|weekend\s+deal|store\s+page|featured|recommended|top\s+sellers?|new\s+and\s+trending|view\s+all|see\s+more|add\s+to\s+cart|in\s+library|on\s+wishlist)$',
+    r'^(?:free(?:\s+to\s+play|\s+weekend)?|special\s+offers?|winter\s+sale|summer\s+sale|autumn\s+sale|spring\s+sale|daily\s+deal|midweek\s+deal|weekend\s+deal|store\s+page|featured|recommended|top\s+sellers?|new\s+and\s+trending|view\s+all|see\s+more|add\s+to\s+cart|in\s+library|on\s+wishlist|metroidvania|roguelike|roguelite|soulslike|action\s*rpg|open\s*world|cozy\s*games?|upcoming\s+releases?|coming\s+soon|early\s+access)$',
     caseSensitive: false,
   );
 
