@@ -6,12 +6,30 @@ import '../services/currency_formatter.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/glossy_ui.dart';
 import 'account_webview_screen.dart';
+import 'auto_claim_runner_screen.dart';
 import 'game_detail_sheet.dart';
 
 class VaultAutoClaimScreen extends StatelessWidget {
   final AppState appState;
 
   const VaultAutoClaimScreen({super.key, required this.appState});
+
+  Future<void> _launchAutoClaimRunner(
+    BuildContext context, {
+    required List<FreeDropItem> queue,
+    List<FreeDropItem> additionalQueuedDrops = const [],
+  }) async {
+    if (queue.isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AutoClaimRunnerScreen(
+          appState: appState,
+          initialQueue: queue,
+          additionalQueuedDrops: additionalQueuedDrops,
+        ),
+      ),
+    );
+  }
 
   void _openPortalWebView(
     BuildContext context,
@@ -241,13 +259,17 @@ class VaultAutoClaimScreen extends StatelessWidget {
     final upcomingDrops = appState.freeDrops
         .where((d) => d.status == DropClaimStatus.upcoming)
         .toList();
-
-    final queueValueUsd = activeDrops
+    final eligibleQueue = activeDrops
         .where((d) =>
             d.selectedForQueue &&
             d.status != DropClaimStatus.claimed &&
             d.status != DropClaimStatus.alreadyOwned)
-        .fold<double>(0.0, (s, d) => s + d.worthUsd);
+        .toList();
+
+    final queueValueUsd = eligibleQueue.fold<double>(
+      0.0,
+      (s, d) => s + d.worthUsd,
+    );
     final queueValueInrFormatted = CurrencyFormatter.formatInr(
       CurrencyFormatter.usdToInr(queueValueUsd),
     );
@@ -330,6 +352,74 @@ class VaultAutoClaimScreen extends StatelessWidget {
               ),
             ],
           ),
+          if (eligibleQueue.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: () => _launchAutoClaimRunner(
+                context,
+                queue: eligibleQueue,
+              ),
+              child: BentoGlassTile(
+                highlight: true,
+                borderRadius: 20,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color:
+                            AureonColors.emeraldClaim.withValues(alpha: 0.16),
+                        border: Border.all(
+                          color: AureonColors.emeraldClaim,
+                          width: 0.9,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.bolt_rounded,
+                        size: 19,
+                        color: AureonColors.emeraldClaim,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Auto-Claim All (${eligibleQueue.length} Free Games)',
+                            style: const TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: AureonColors.ivoryText,
+                            ),
+                          ),
+                          Text(
+                            'Automatically claims every listed game one by one • Worth $queueValueInrFormatted',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AureonColors.warmGrey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 15,
+                      color: AureonColors.champagne,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
 
           // Multi-Website Claim Portals Login Strip
@@ -589,29 +679,14 @@ class VaultAutoClaimScreen extends StatelessWidget {
                   onToggleQueue: () => appState.toggleDropSelection(drop.id),
                   onIgnore: () => appState.ignoreDrop(drop.id),
                   onQuickOpenClaim: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    final nav = Navigator.of(context);
-                    final res = await appState.claimSingleDrop(drop);
-                    if (res.openWebView) {
-                      if (!context.mounted) return;
-                      final targetDrop =
-                          (res.resolvedUrl != null && res.resolvedUrl!.isNotEmpty)
-                              ? drop.copyWith(claimUrl: res.resolvedUrl)
-                              : drop;
-                      await nav.push(
-                        MaterialPageRoute(
-                          builder: (_) => AccountWebViewScreen(
-                            mode: WebViewFlowMode.guidedClaim,
-                            appState: appState,
-                            dropToClaim: targetDrop,
-                          ),
-                        ),
-                      );
-                    } else if (res.message.isNotEmpty) {
-                      messenger.showSnackBar(
-                        SnackBar(content: Text(res.message)),
-                      );
-                    }
+                    final extras = eligibleQueue
+                        .where((e) => e.id != drop.id)
+                        .toList();
+                    await _launchAutoClaimRunner(
+                      context,
+                      queue: [drop],
+                      additionalQueuedDrops: extras,
+                    );
                   },
                 ),
               ),
@@ -733,6 +808,10 @@ class VaultAutoClaimScreen extends StatelessWidget {
             icon: Icons.check_rounded,
             busy: appState.claimingNow,
             onComplete: () async {
+              if (eligibleQueue.isNotEmpty) {
+                await _launchAutoClaimRunner(context, queue: eligibleQueue);
+                return;
+              }
               final outcome = await appState.runAutoClaimPass();
               if (context.mounted && outcome.summary.isNotEmpty) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1000,9 +1079,7 @@ class _VaultDropItemRow extends StatelessWidget {
                                   ? 'Claimed'
                                   : (drop.status == DropClaimStatus.alreadyOwned
                                       ? 'In Library'
-                                      : (needsVerify
-                                          ? 'Claim / Confirm'
-                                          : 'Auto-Claim'))),
+                                      : 'Auto-Claim')),
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,

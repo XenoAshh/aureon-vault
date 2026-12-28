@@ -865,8 +865,53 @@ class AppState extends ChangeNotifier {
             (cookies.containsKey('at-main') ||
                 cookies.containsKey('x-main') ||
                 cookies.containsKey('ubid-main'));
+      case 'indiegala':
+        return cookies.containsKey('sessionid') ||
+            cookies.containsKey('auth_token') ||
+            cookies.keys.any((k) => k.toLowerCase().contains('gala'));
       default:
         return cookies.isNotEmpty;
+    }
+  }
+
+  static ClaimPortalSite? resolvePortalForDrop(FreeDropItem drop) {
+    final lowerUrl = drop.claimUrl.toLowerCase();
+    final lowerSource = '${drop.source} ${drop.title}'.toLowerCase();
+    for (final p in ClaimPortalSite.allPortals) {
+      final host = Uri.tryParse(p.domainCheck)?.host ?? '';
+      if (host.isNotEmpty &&
+          lowerUrl.contains(host.replaceFirst('www.', ''))) {
+        return p;
+      }
+    }
+    if (lowerSource.contains('itch')) return ClaimPortalSite.byId('itch');
+    if (lowerSource.contains('indiegala')) {
+      return ClaimPortalSite.byId('indiegala');
+    }
+    if (lowerSource.contains('prime') || lowerSource.contains('amazon')) {
+      return ClaimPortalSite.byId('prime');
+    }
+    switch (drop.store) {
+      case StorePlatform.gog:
+        return ClaimPortalSite.byId('gog');
+      case StorePlatform.epic:
+        return ClaimPortalSite.byId('epic');
+      case StorePlatform.steam:
+        return ClaimPortalSite.byId('steam');
+      case StorePlatform.itch:
+        return ClaimPortalSite.byId('itch');
+      case StorePlatform.prime:
+        return ClaimPortalSite.byId('prime');
+      case StorePlatform.indiegala:
+        return ClaimPortalSite.byId('indiegala');
+      case StorePlatform.humble:
+        return ClaimPortalSite.byId('humble');
+      case StorePlatform.fanatical:
+        return ClaimPortalSite.byId('fanatical');
+      case StorePlatform.gmg:
+      case StorePlatform.gamersgate:
+      case StorePlatform.other:
+        return null;
     }
   }
 
@@ -1909,6 +1954,38 @@ class AppState extends ChangeNotifier {
     );
     await _storage.saveDrops(_freeDrops);
     await _syncToNativeBridge();
+    notifyListeners();
+  }
+
+  Future<void> markDropAlreadyOwned(
+    FreeDropItem drop, {
+    String note = 'Already owned in your store library',
+  }) async {
+    _freeDrops = _freeDrops
+        .map((d) => d.id == drop.id
+            ? d.copyWith(
+                status: DropClaimStatus.alreadyOwned,
+                statusNote: note,
+              )
+            : d)
+        .toList();
+    _recordClaimedToLibrary(drop);
+    await _storage.saveDrops(_freeDrops);
+    await _syncToNativeBridge();
+    notifyListeners();
+  }
+
+  Future<void> updateDropNote(
+    FreeDropItem drop, {
+    required DropClaimStatus status,
+    required String note,
+  }) async {
+    _freeDrops = _freeDrops
+        .map((d) => d.id == drop.id
+            ? d.copyWith(status: status, statusNote: note)
+            : d)
+        .toList();
+    await _storage.saveDrops(_freeDrops);
     notifyListeners();
   }
 

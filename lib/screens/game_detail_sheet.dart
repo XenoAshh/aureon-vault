@@ -6,7 +6,7 @@ import '../services/app_state.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/desktop_market_widgets.dart';
 import '../widgets/glossy_ui.dart';
-import 'account_webview_screen.dart';
+import 'auto_claim_runner_screen.dart';
 
 class GameDetailSheet extends StatefulWidget {
   final AppState appState;
@@ -55,7 +55,7 @@ class GameDetailSheet extends StatefulWidget {
 }
 
 class _GameDetailSheetState extends State<GameDetailSheet> {
-  bool _busy = false;
+  final bool _busy = false;
 
   String get _title =>
       widget.drop?.title ??
@@ -135,37 +135,27 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
     if (widget.drop != null &&
         widget.drop!.status != DropClaimStatus.claimed &&
         widget.drop!.status != DropClaimStatus.upcoming) {
-      setState(() => _busy = true);
-      final res = await widget.appState.claimSingleDrop(widget.drop!);
-      if (!mounted) return;
-      setState(() => _busy = false);
-
-      if (res.claimed) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res.message)),
-        );
-        Navigator.of(context).pop();
-        return;
-      }
-      if (res.alreadyOwned) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res.message)),
-        );
-        return;
-      }
-
-      final targetDrop = (res.resolvedUrl != null && res.resolvedUrl!.isNotEmpty)
-          ? widget.drop!.copyWith(claimUrl: res.resolvedUrl)
-          : widget.drop!;
+      final drop = widget.drop!;
+      final extras = widget.appState.freeDrops
+          .where((d) =>
+              d.id != drop.id &&
+              d.selectedForQueue &&
+              d.status != DropClaimStatus.claimed &&
+              d.status != DropClaimStatus.alreadyOwned &&
+              d.status != DropClaimStatus.upcoming)
+          .toList();
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => AccountWebViewScreen(
-            mode: WebViewFlowMode.guidedClaim,
+          builder: (_) => AutoClaimRunnerScreen(
             appState: widget.appState,
-            dropToClaim: targetDrop,
+            initialQueue: [drop],
+            additionalQueuedDrops: extras,
           ),
         ),
       );
+      if (mounted) {
+        setState(() {});
+      }
       return;
     }
 

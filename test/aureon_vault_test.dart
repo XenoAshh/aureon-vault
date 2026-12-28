@@ -1,6 +1,7 @@
 import 'package:aureon_vault/main.dart';
 import 'package:aureon_vault/models/game_models.dart';
 import 'package:aureon_vault/services/app_state.dart';
+import 'package:aureon_vault/services/auto_claim_scripts.dart';
 import 'package:aureon_vault/services/content_filter_service.dart';
 import 'package:aureon_vault/services/currency_formatter.dart';
 import 'package:aureon_vault/services/deals_service.dart';
@@ -188,8 +189,9 @@ void main() {
     await tester.tap(find.text('Auto-Claim'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Vault'), findsOneWidget);
+    expect(find.text('Auto-Claim All (1 Free Games)'), findsOneWidget);
     expect(find.text('Claim Website Logins'), findsOneWidget);
-    expect(find.text('1/7 saved ✓'), findsOneWidget);
+    expect(find.text('1/8 saved ✓'), findsOneWidget);
     expect(find.text('GOG.com'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
@@ -589,5 +591,49 @@ void main() {
       equals({'Aimlabs', 'Counter-Strike 2'}),
     );
     state.dispose();
+  });
+
+  test(
+      'AutoClaimScripts generates multi-store automation and resolves Itch/IndieGala/Prime portals',
+      () {
+    expect(StorePlatformExt.fromString('Hotdog Killer (Itch.io)'),
+        StorePlatform.itch);
+    expect(StorePlatformExt.fromString('Prime Gaming Offer'),
+        StorePlatform.prime);
+    expect(StorePlatformExt.fromString('IndieGala Freebie'),
+        StorePlatform.indiegala);
+
+    const itchDrop = FreeDropItem(
+      id: 'gp_itch_1',
+      title: 'Hotdog Killer (Itch.io)',
+      store: StorePlatform.itch,
+      source: 'GamerPower • PC, Itch.io',
+      imageUrl: '',
+      wideImageUrl: '',
+      worthText: '₹325',
+      worthUsd: 3.99,
+      description: 'Indie freebie',
+      instructions: 'Claim',
+      claimUrl: 'https://www.gamerpower.com/open/hotdog-killer',
+    );
+    expect(AppState.resolvePortalForDrop(itchDrop)?.id, 'itch');
+
+    final js = AutoClaimScripts.evaluateClaimStepJs(
+      dropId: 'epic_free_demo',
+      hintStore: StorePlatform.epic,
+    );
+    expect(js, contains('add to library'));
+    expect(js, contains('collectSameOriginDocs'));
+    expect(js, contains('/freelicense/'));
+    expect(js, contains('gog.com/giveaway/claim'));
+    expect(js, contains('claim_to_account_btn'));
+    expect(js, contains('freebies.indiegala.com/developers/ajax/add-to-library'));
+
+    final parsedStep = AutoClaimStepResult.fromJsResult(
+      '"{\\"status\\":\\"claimed\\",\\"step\\":\\"Claimed straight into Epic Games Library ✓\\",\\"storeDetected\\":\\"epic\\",\\"didAction\\":true}"',
+    );
+    expect(parsedStep.isTerminal, isTrue);
+    expect(parsedStep.status, 'claimed');
+    expect(parsedStep.didAction, isTrue);
   });
 }

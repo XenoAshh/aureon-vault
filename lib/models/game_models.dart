@@ -5,6 +5,9 @@ enum StorePlatform {
   steam,
   epic,
   gog,
+  itch,
+  prime,
+  indiegala,
   fanatical,
   gmg,
   humble,
@@ -21,6 +24,12 @@ extension StorePlatformExt on StorePlatform {
         return 'Epic Games';
       case StorePlatform.gog:
         return 'GOG';
+      case StorePlatform.itch:
+        return 'Itch.io';
+      case StorePlatform.prime:
+        return 'Prime Gaming';
+      case StorePlatform.indiegala:
+        return 'IndieGala';
       case StorePlatform.fanatical:
         return 'Fanatical';
       case StorePlatform.gmg:
@@ -42,6 +51,12 @@ extension StorePlatformExt on StorePlatform {
         return 'EPIC';
       case StorePlatform.gog:
         return 'GOG';
+      case StorePlatform.itch:
+        return 'ITCH.IO';
+      case StorePlatform.prime:
+        return 'PRIME';
+      case StorePlatform.indiegala:
+        return 'INDIEGALA';
       case StorePlatform.fanatical:
         return 'FANATICAL';
       case StorePlatform.gmg:
@@ -60,6 +75,11 @@ extension StorePlatformExt on StorePlatform {
     if (lower.contains('steam')) return StorePlatform.steam;
     if (lower.contains('epic')) return StorePlatform.epic;
     if (lower.contains('gog')) return StorePlatform.gog;
+    if (lower.contains('itch')) return StorePlatform.itch;
+    if (lower.contains('prime') || lower.contains('amazon')) {
+      return StorePlatform.prime;
+    }
+    if (lower.contains('indiegala')) return StorePlatform.indiegala;
     if (lower.contains('fanatical')) return StorePlatform.fanatical;
     if (lower.contains('greenman') || lower == 'gmg') return StorePlatform.gmg;
     if (lower.contains('humble')) return StorePlatform.humble;
@@ -823,6 +843,17 @@ class ClaimPortalSite {
       cookieUrls: [
         'https://gaming.amazon.com',
         'https://www.amazon.com',
+      ],
+    ),
+    ClaimPortalSite(
+      id: 'indiegala',
+      name: 'IndieGala',
+      loginUrl: 'https://www.indiegala.com/login',
+      giveawaysUrl: 'https://freebies.indiegala.com/',
+      domainCheck: 'https://freebies.indiegala.com',
+      cookieUrls: [
+        'https://freebies.indiegala.com',
+        'https://www.indiegala.com',
       ],
     ),
   ];

@@ -32,7 +32,7 @@ class _AureonVaultAppState extends State<AureonVaultApp> {
   @override
   void initState() {
     super.initState();
-    _appState = widget.overrideState ?? AppState()..initialize();
+    _appState = widget.overrideState ?? (AppState()..initialize());
   }
 
   @override

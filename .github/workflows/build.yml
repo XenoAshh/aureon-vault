@@ -79,15 +79,15 @@ jobs:
           merge-multiple: true
       - name: List staged release assets
         run: ls -lh release-assets/
-      - name: Create or update GitHub Release v1.6.0
+      - name: Create or update GitHub Release v1.7.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.6.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.6.0 release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view v1.7.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.7.0 release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create v1.6.0 release-assets/* \
+            gh release create v1.7.0 release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Aureon Vault v1.6.0" \
-              --notes "Fixes Steam library sync to include your account's free games (like Aimlabs) via /account/licenses/ + rgOwnedApps while keeping Steam Family Sharing blocked; upgrades PC (.exe) scanner to detect every downloaded Steam & Epic game across all PC drives/folders; and upgrades Auto-Claim Vault to resolve store redirects & claim directly inside your logged-in GOG, Epic, Itch.io, Humble, Fanatical & Steam accounts."
+              --title "Aureon Vault v1.7.0" \
+              --notes "Hands-free sequential Auto-Claim Queue Runner inspired by Free Game Claimer: claims every listed free game one by one automatically across Epic Games (auto-clicks Get, scans same-origin checkout iframes, verifies free total, clicks Add to library & I Accept, confirms receipt), Steam (age-check bypass + freelicense POST), GOG (/giveaway/claim + promo checkout), Itch.io, IndieGala, Humble, Fanatical, and Prime Gaming."
           fi

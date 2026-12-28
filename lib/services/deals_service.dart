@@ -648,13 +648,14 @@ class DealsService {
             continue;
           }
 
-          final store = _detectStoreFromText('$rawTitle $platforms');
+          final url = (raw['open_giveaway_url'] ?? raw['open_giveaway'] ?? '')
+              .toString();
+          final store = _detectStoreFromText(
+              '$rawTitle $platforms ${raw['giveaway_url'] ?? ''} $url');
           final worthStr = raw['worth']?.toString() ?? 'N/A';
           final worthUsd = double.tryParse(
                   worthStr.replaceAll(RegExp(r'[^0-9.]'), '')) ??
               0.0;
-          final url = (raw['open_giveaway_url'] ?? raw['open_giveaway'] ?? '')
-              .toString();
           final endStr = raw['end_date']?.toString() ?? '';
 
           drops.add(
@@ -872,6 +873,13 @@ class DealsService {
     if (lower.contains('epic')) return StorePlatform.epic;
     if (lower.contains('steam')) return StorePlatform.steam;
     if (lower.contains('gog')) return StorePlatform.gog;
+    if (lower.contains('itch')) return StorePlatform.itch;
+    if (lower.contains('prime') ||
+        lower.contains('amazon') ||
+        lower.contains('luna.amazon')) {
+      return StorePlatform.prime;
+    }
+    if (lower.contains('indiegala')) return StorePlatform.indiegala;
     if (lower.contains('humble')) return StorePlatform.humble;
     if (lower.contains('fanatical')) return StorePlatform.fanatical;
     return StorePlatform.other;
