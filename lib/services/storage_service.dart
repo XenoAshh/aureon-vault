@@ -303,12 +303,14 @@ class StorageService {
         await saveLinkedPortals(
           (decoded['linkedPortals'] as List<dynamic>)
               .map((e) => e.toString())
+              .where((id) => id != 'humble' && id != 'fanatical')
               .toSet(),
         );
       }
       if (decoded['portalCookies'] is Map<String, dynamic>) {
         final pc = decoded['portalCookies'] as Map<String, dynamic>;
         for (final entry in pc.entries) {
+          if (entry.key == 'humble' || entry.key == 'fanatical') continue;
           if (entry.value is Map<String, dynamic>) {
             await savePortalCookies(
               entry.key,

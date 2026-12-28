@@ -290,6 +290,8 @@ class AppState extends ChangeNotifier {
     return pool[_random.nextInt(pool.length)];
   }
 
+  int get ignoredDropCount => _ignoredDropIds.length;
+
   final List<GameDeal> _migratedDeals = [];
 
   Future<void> initialize({bool startBackgroundTasks = true}) async {
@@ -297,16 +299,27 @@ class AppState extends ChangeNotifier {
     CurrencyFormatter.inrPerUsd = await _storage.loadInrRate();
     _settings = await _storage.loadSettings();
     _library = await _storage.loadLibrary();
-    _deals = (await _storage.loadDeals())
-        .where((d) => ContentFilterService.isEligibleFreeGame(
+    final rawDeals = await _storage.loadDeals();
+    _deals = rawDeals
+        .where((d) =>
+            d.storePlatform != StorePlatform.humble &&
+            d.storePlatform != StorePlatform.fanatical &&
+            !DealsService.excludedStoreIds.contains(d.storeId) &&
+            ContentFilterService.isEligibleFreeGame(
               title: d.title,
               blockPacksAndDlc: _settings.blockPacksAndDlc,
               blockAiAndComicSlop: _settings.blockAiAndComicSlop,
             ))
         .toList();
+    if (_deals.length != rawDeals.length) {
+      unawaited(_storage.saveDeals(_deals));
+    }
     _watchlist = await _storage.loadWatchlist();
-    _freeDrops = (await _storage.loadDrops())
+    final rawDrops = await _storage.loadDrops();
+    _freeDrops = rawDrops
         .where((d) =>
+            d.store != StorePlatform.humble &&
+            d.store != StorePlatform.fanatical &&
             ContentFilterService.isEligibleFreeGame(
               title: d.title,
               description: d.description,
@@ -314,12 +327,22 @@ class AppState extends ChangeNotifier {
               blockAiAndComicSlop: _settings.blockAiAndComicSlop,
             ))
         .toList();
+    if (_freeDrops.length != rawDrops.length) {
+      unawaited(_storage.saveDrops(_freeDrops));
+    }
     _steamAccount = await _storage.loadAccount(StorePlatform.steam);
     _epicAccount = await _storage.loadAccount(StorePlatform.epic);
     _steamCookies = await _storage.loadCookies(StorePlatform.steam);
     _epicCookies = await _storage.loadCookies(StorePlatform.epic);
     _claimLogs = await _storage.loadClaimLogs();
     _linkedPortals = await _storage.loadLinkedPortals();
+    final removedHumble = _linkedPortals.remove('humble');
+    final removedFanatical = _linkedPortals.remove('fanatical');
+    if (removedHumble || removedFanatical) {
+      unawaited(_storage.saveLinkedPortals(_linkedPortals));
+    }
+    unawaited(_storage.savePortalCookies('humble', const {}));
+    unawaited(_storage.savePortalCookies('fanatical', const {}));
     _portalCookies.clear();
     for (final site in ClaimPortalSite.allPortals) {
       final saved = await _storage.loadPortalCookies(site.id);
@@ -851,24 +874,25 @@ class AppState extends ChangeNotifier {
         return cookies.containsKey('gog-al') ||
             cookies.containsKey('STARSHIP') ||
             cookies.keys.any((k) => k.startsWith('gog-'));
-      case 'humble':
-        return cookies.containsKey('_simpleauth_sess');
       case 'itch':
         return cookies.containsKey('itchio') ||
             cookies.containsKey('itchio_token');
-      case 'fanatical':
-        return cookies.containsKey('fanatical-session') ||
-            cookies.containsKey('auth.token') ||
-            cookies.containsKey('connect.sid');
       case 'prime':
-        return cookies.containsKey('session-id') &&
-            (cookies.containsKey('at-main') ||
-                cookies.containsKey('x-main') ||
-                cookies.containsKey('ubid-main'));
+        return cookies.containsKey('at-main') ||
+            cookies.containsKey('x-main') ||
+            cookies.containsKey('ubid-main') ||
+            cookies.containsKey('at-acbin') ||
+            cookies.containsKey('x-acbin') ||
+            cookies.containsKey('ubid-acbin') ||
+            cookies.containsKey('sess-at-acbin') ||
+            cookies.containsKey('session-id-time');
       case 'indiegala':
         return cookies.containsKey('sessionid') ||
             cookies.containsKey('auth_token') ||
             cookies.keys.any((k) => k.toLowerCase().contains('gala'));
+      case 'humble':
+      case 'fanatical':
+        return false;
       default:
         return cookies.isNotEmpty;
     }
@@ -905,9 +929,8 @@ class AppState extends ChangeNotifier {
       case StorePlatform.indiegala:
         return ClaimPortalSite.byId('indiegala');
       case StorePlatform.humble:
-        return ClaimPortalSite.byId('humble');
       case StorePlatform.fanatical:
-        return ClaimPortalSite.byId('fanatical');
+        return null;
       case StorePlatform.gmg:
       case StorePlatform.gamersgate:
       case StorePlatform.other:
@@ -972,6 +995,28 @@ class AppState extends ChangeNotifier {
       await _storage.saveLinkedPortals(_linkedPortals);
     }
     await _bridge.flushWebViewCookies();
+  }
+
+  /// Re-checks all saved portal sessions against the embedded WebView cookie jar
+  /// and removes deprecated stores if any remained cached.
+  Future<int> verifyAllPortalSessions() async {
+    _linkedPortals.remove('humble');
+    _linkedPortals.remove('fanatical');
+    await _reconcilePortalCookies();
+    await _syncToNativeBridge();
+    notifyListeners();
+    return linkedPortalCount;
+  }
+
+  /// Unhides any previously ignored free game drops and refreshes live feeds.
+  Future<void> restoreIgnoredDrops() async {
+    if (_ignoredDropIds.isEmpty) return;
+    _ignoredDropIds.clear();
+    await _storage.saveIgnoredDropIds(_ignoredDropIds);
+    notifyListeners();
+    if (_networkEnabled) {
+      unawaited(scanFreeDrops(runAutoClaimIfEnabled: false));
+    }
   }
 
   Future<String> exportVaultBackup() => _storage.exportVaultBackupJson();
@@ -1735,7 +1780,7 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      // Resolve GamerPower redirect URLs directly to GOG/Itch/Epic/Fanatical/Humble so saved website login goes straight in!
+      // Resolve GamerPower redirect URLs directly to GOG/Itch/Epic/Prime/IndieGala so saved website login goes straight in!
       final directUrl = _networkEnabled
           ? await _dealsService.resolveDirectClaimUrl(drop.claimUrl)
           : drop.claimUrl;

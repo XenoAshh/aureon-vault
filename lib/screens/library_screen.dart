@@ -367,8 +367,10 @@ class LibraryScreen extends StatelessWidget {
                                               );
                                             }
                                           },
-                                        )
-                                      else if (games.isNotEmpty)
+                                        ),
+                                      if (appState.isWindowsPc && games.isNotEmpty)
+                                        const SizedBox(width: 6),
+                                      if (games.isNotEmpty)
                                         _BentoMiniAction(
                                           icon: Icons.casino_outlined,
                                           label: 'Pick',

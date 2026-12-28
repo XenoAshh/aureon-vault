@@ -19,7 +19,10 @@ class StoreInfo {
 }
 
 class DealsService {
-  static const _userAgent = 'AureonVault/1.3 (flutter-client)';
+  static const _userAgent = 'AureonVault/1.8 (flutter-client)';
+  /// Stores disabled regionally (e.g., 404 / unavailable in India):
+  /// CheapShark IDs 11 (Humble Store) and 15 (Fanatical).
+  static const Set<String> excludedStoreIds = {'11', '15'};
   final http.Client _client;
   Map<String, StoreInfo> _storesCache = {};
 
@@ -88,7 +91,7 @@ class DealsService {
     return _storesCache;
   }
 
-  /// Searches deeply discounted games across 35+ online stores via CheapShark + GOG + Steam India Specials.
+  /// Searches deeply discounted games across 30+ online stores via CheapShark + GOG + Steam India Specials.
   Future<List<GameDeal>> fetchMultiStoreDeals({
     String query = '',
     int minSavingsPercent = 50,
@@ -103,7 +106,7 @@ class DealsService {
     final deals = <GameDeal>[];
     final hasSearchQuery = query.trim().isNotEmpty;
 
-    // 1. CheapShark Multi-Store Query (covers Steam, Epic, GOG, Fanatical, GMG, GamersGate, GameBillet, Humble, etc.)
+    // 1. CheapShark Multi-Store Query (covers Steam, Epic, GOG, GMG, GamersGate, GameBillet, WinGameStore, etc.)
     try {
       final params = <String, String>{
         'onSale': '1',
@@ -116,7 +119,10 @@ class DealsService {
       if (maxPriceUsd != null) {
         params['upperPrice'] = maxPriceUsd.toStringAsFixed(2);
       }
-      if (storeId != null && storeId.isNotEmpty && storeId != 'all') {
+      if (storeId != null &&
+          storeId.isNotEmpty &&
+          storeId != 'all' &&
+          !excludedStoreIds.contains(storeId)) {
         params['storeID'] = storeId;
       }
 
@@ -143,7 +149,12 @@ class DealsService {
           }
 
           final sid = item['storeID']?.toString() ?? '';
+          if (excludedStoreIds.contains(sid)) continue;
           final sName = stores[sid]?.name ?? _fallbackStoreName(sid);
+          if (sName.toLowerCase().contains('humble') ||
+              sName.toLowerCase().contains('fanatical')) {
+            continue;
+          }
           final steamAppId = item['steamAppID']?.toString();
           final csGameId = item['gameID']?.toString();
           final thumb = item['thumb']?.toString() ?? '';
@@ -444,7 +455,12 @@ class DealsService {
 
       for (final d in rawDeals) {
         final sid = d['storeID']?.toString() ?? '';
+        if (excludedStoreIds.contains(sid)) continue;
         final sName = stores[sid]?.name ?? _fallbackStoreName(sid);
+        if (sName.toLowerCase().contains('humble') ||
+            sName.toLowerCase().contains('fanatical')) {
+          continue;
+        }
         final priceUsd =
             double.tryParse(d['price']?.toString() ?? '0') ?? 0.0;
         final retailUsd =
@@ -650,8 +666,15 @@ class DealsService {
 
           final url = (raw['open_giveaway_url'] ?? raw['open_giveaway'] ?? '')
               .toString();
-          final store = _detectStoreFromText(
-              '$rawTitle $platforms ${raw['giveaway_url'] ?? ''} $url');
+          final combinedStoreText =
+              '$rawTitle $platforms ${raw['giveaway_url'] ?? ''} $url';
+          final store = _detectStoreFromText(combinedStoreText);
+          if (store == StorePlatform.humble ||
+              store == StorePlatform.fanatical ||
+              combinedStoreText.toLowerCase().contains('humble') ||
+              combinedStoreText.toLowerCase().contains('fanatical')) {
+            continue;
+          }
           final worthStr = raw['worth']?.toString() ?? 'N/A';
           final worthUsd = double.tryParse(
                   worthStr.replaceAll(RegExp(r'[^0-9.]'), '')) ??
@@ -779,7 +802,7 @@ class DealsService {
     );
   }
 
-  /// Resolves GamerPower redirect links (`gamerpower.com/open/...`) directly to the real store giveaway page (GOG, Itch.io, Epic, Steam, Fanatical, Humble).
+  /// Resolves GamerPower redirect links (`gamerpower.com/open/...`) directly to the real store giveaway page (GOG, Itch.io, Epic, Steam, Prime Gaming, IndieGala).
   Future<String> resolveDirectClaimUrl(String rawUrl) async {
     if (rawUrl.isEmpty) return rawUrl;
     final lower = rawUrl.toLowerCase();

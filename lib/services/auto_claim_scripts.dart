@@ -47,7 +47,7 @@ class AutoClaimStepResult {
 }
 
 /// Self-contained browser automation scripts modeled on Free Game Claimer for
-/// Epic Games, Steam, GOG, Itch.io, IndieGala, Humble Bundle, Fanatical, and Prime Gaming.
+/// Epic Games, Steam, GOG, Itch.io, IndieGala, and Prime Gaming (Amazon Luna).
 class AutoClaimScripts {
   AutoClaimScripts._();
 
@@ -82,6 +82,7 @@ class AutoClaimScripts {
       itchClickedBuy: false,
       itchClickedClaim: false,
       indieGalaState: 'none',
+      primeClickedClaim: false,
       genericClicked: false
     };
     st.tick++;
@@ -181,6 +182,31 @@ class AutoClaimScripts {
         return out('working', 'Following direct store giveaway link...', HINT_STORE, true);
       }
       return out('working', 'Resolving giveaway redirect...', HINT_STORE, false);
+    }
+
+    // -----------------------------------------------------------------------
+    // 0. UNIVERSAL 404 / ENDED / REGION-LOCKED GIVEAWAY FAST SKIP
+    // -----------------------------------------------------------------------
+    if (st.tick >= 2) {
+      var bodyAvail = renderedTextLower(document);
+      var is404Title = /\\b404\\b/.test(titleLower) ||
+          titleLower.indexOf('page not found') !== -1 ||
+          titleLower.indexOf('error 404') !== -1;
+      var is404Body = bodyAvail.length > 0 && bodyAvail.length < 2500 && (
+          bodyAvail.indexOf('page not found') !== -1 ||
+          bodyAvail.indexOf('error 404') !== -1 ||
+          bodyAvail.indexOf("couldn't find that page") !== -1 ||
+          bodyAvail.indexOf('could not find that page') !== -1
+      );
+      var isExpiredOffer = bodyAvail.indexOf('this giveaway has ended') !== -1 ||
+          bodyAvail.indexOf('giveaway has ended') !== -1 ||
+          bodyAvail.indexOf('offer has ended') !== -1 ||
+          bodyAvail.indexOf('no longer available in your region') !== -1 ||
+          bodyAvail.indexOf('not available in your region') !== -1 ||
+          bodyAvail.indexOf('currently unavailable in your country') !== -1;
+      if (hrefLower.indexOf('/404') !== -1 || is404Title || is404Body || isExpiredOffer) {
+        return out('skipped', 'Offer unavailable, ended, or 404 in region', HINT_STORE, false);
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -821,7 +847,75 @@ class AutoClaimScripts {
     }
 
     // -----------------------------------------------------------------------
-    // 6. HUMBLE / FANATICAL / PRIME GAMING
+    // 6. PRIME GAMING / AMAZON LUNA (luna.amazon.com / gaming.amazon.com / amazon.in)
+    // -----------------------------------------------------------------------
+    if (host.indexOf('luna.amazon.') !== -1 ||
+        host.indexOf('gaming.amazon.') !== -1 ||
+        host.indexOf('amazon.') !== -1) {
+      if (hrefLower.indexOf('/ap/signin') !== -1 ||
+          hrefLower.indexOf('/signin') !== -1 ||
+          hrefLower.indexOf('/login') !== -1 ||
+          document.querySelector('input[name="email"], input[name="password"], #ap_email, #ap_password')) {
+        return out('needs_login', 'Sign in with Amazon — auto-claim resumes automatically', 'prime', false);
+      }
+
+      var primeTxt = renderedTextLower(document);
+      if (primeTxt.indexOf('already collected') !== -1 ||
+          primeTxt.indexOf('item collected') !== -1 ||
+          primeTxt.indexOf('successfully claimed') !== -1 ||
+          (primeTxt.indexOf('collected') !== -1 &&
+              (primeTxt.indexOf('how to redeem') !== -1 ||
+               primeTxt.indexOf('claim code') !== -1 ||
+               primeTxt.indexOf('redeem your code') !== -1 ||
+               primeTxt.indexOf('download') !== -1))) {
+        return out('claimed', 'Collected on Prime Gaming / Amazon Luna ✓', 'prime', false);
+      }
+
+      var primeBtns = document.querySelectorAll(
+        'button, a[role="button"], [data-a-target*="claim"], [data-testid*="claim"]'
+      );
+      var hasTryPrime = false;
+      var hasSignInCta = false;
+      for (var pi = 0; pi < primeBtns.length; pi++) {
+        var pb = primeBtns[pi];
+        if (!isVisibleEl(pb) || pb.disabled) continue;
+        var pt = norm(pb.textContent).toLowerCase();
+        if (pt === 'claim game' ||
+            pt === 'get game' ||
+            pt === 'claim now' ||
+            pt === 'complete claim' ||
+            pt === 'claim') {
+          if (!st.primeClickedClaim) {
+            st.primeClickedClaim = true;
+            realClick(pb);
+            return out('working', 'Claiming on Prime Gaming / Luna...', 'prime', true);
+          }
+          return out('working', 'Confirming Prime Gaming collection...', 'prime', false);
+        }
+        if (pt.indexOf('try prime') !== -1 ||
+            pt.indexOf('activate prime') !== -1 ||
+            pt.indexOf('join prime') !== -1) {
+          hasTryPrime = true;
+        }
+        if (pt === 'sign in' || pt === 'log in') {
+          hasSignInCta = true;
+        }
+      }
+
+      if (hasSignInCta) {
+        return out('needs_login', 'Tap Sign in on Luna / Prime — auto-claim resumes', 'prime', false);
+      }
+      if (hasTryPrime) {
+        return out('skipped', 'Active Amazon Prime membership required to claim', 'prime', false);
+      }
+      if (st.tick > 12) {
+        return out('needs_user', 'Tap Claim Game below — Aureon detects collection', 'prime', false);
+      }
+      return out('working', 'Loading Prime Gaming / Luna offer...', 'prime', false);
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. GENERIC FALLBACK (Free giveaway portals)
     // -----------------------------------------------------------------------
     if (hrefLower.indexOf('/login') !== -1 ||
         hrefLower.indexOf('/signin') !== -1 ||

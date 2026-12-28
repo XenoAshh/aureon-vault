@@ -805,44 +805,26 @@ class ClaimPortalSite {
       ],
     ),
     ClaimPortalSite(
-      id: 'humble',
-      name: 'Humble Bundle',
-      loginUrl: 'https://www.humblebundle.com/login',
-      giveawaysUrl: 'https://www.humblebundle.com/store',
-      domainCheck: 'https://www.humblebundle.com',
-      cookieUrls: [
-        'https://www.humblebundle.com',
-      ],
-    ),
-    ClaimPortalSite(
       id: 'itch',
       name: 'Itch.io',
       loginUrl: 'https://itch.io/login',
-      giveawaysUrl: 'https://itch.io/games/on-sale/free',
+      giveawaysUrl: 'https://itch.io/games/on-sale',
       domainCheck: 'https://itch.io',
       cookieUrls: [
         'https://itch.io',
       ],
     ),
     ClaimPortalSite(
-      id: 'fanatical',
-      name: 'Fanatical',
-      loginUrl: 'https://www.fanatical.com/en/login',
-      giveawaysUrl: 'https://www.fanatical.com/en/free-games',
-      domainCheck: 'https://www.fanatical.com',
-      cookieUrls: [
-        'https://www.fanatical.com',
-      ],
-    ),
-    ClaimPortalSite(
       id: 'prime',
       name: 'Prime Gaming',
-      loginUrl: 'https://gaming.amazon.com/home',
-      giveawaysUrl: 'https://gaming.amazon.com/home',
-      domainCheck: 'https://gaming.amazon.com',
+      loginUrl: 'https://luna.amazon.com/claims/home',
+      giveawaysUrl: 'https://luna.amazon.com/claims/home',
+      domainCheck: 'https://luna.amazon.com',
       cookieUrls: [
+        'https://luna.amazon.com',
         'https://gaming.amazon.com',
         'https://www.amazon.com',
+        'https://www.amazon.in',
       ],
     ),
     ClaimPortalSite(

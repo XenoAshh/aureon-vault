@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
+import '../services/currency_formatter.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/glossy_ui.dart';
 import 'game_detail_sheet.dart';
@@ -21,14 +22,14 @@ class _DealsScreenState extends State<DealsScreen> {
   Timer? _debounce;
 
   static const _storeChips = <({String id, String label})>[
-    (id: 'all', label: 'All Stores (35+)'),
+    (id: 'all', label: 'All Stores (30+)'),
     (id: '1', label: 'Steam'),
     (id: '25', label: 'Epic'),
     (id: '7', label: 'GOG'),
-    (id: '15', label: 'Fanatical'),
     (id: '3', label: 'GMG'),
     (id: '2', label: 'GamersGate'),
     (id: '23', label: 'GameBillet'),
+    (id: '21', label: 'WinGameStore'),
   ];
 
   @override
@@ -75,9 +76,35 @@ class _DealsScreenState extends State<DealsScreen> {
                     style: Theme.of(context).textTheme.displayLarge,
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    'Deepest discounts in INR ₹ across 35+ online stores',
-                    style: Theme.of(context).textTheme.bodyMedium,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Deepest discounts in INR ₹ across 30+ online stores',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.amberAccent.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: Colors.amberAccent.withValues(alpha: 0.28),
+                          ),
+                        ),
+                        child: Text(
+                          '\$1 = ₹${CurrencyFormatter.inrPerUsd.toStringAsFixed(1)}',
+                          style: const TextStyle(
+                            color: Colors.amberAccent,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   if (deals.isNotEmpty) ...[
                     const SizedBox(height: 14),

@@ -182,7 +182,7 @@ void main() {
     // Switch to Deals tab
     await tester.tap(find.text('Deals'));
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Deepest discounts in INR ₹ across 35+ online stores'),
+    expect(find.text('Deepest discounts in INR ₹ across 30+ online stores'),
         findsOneWidget);
 
     // Switch to Auto-Claim Vault tab
@@ -191,7 +191,7 @@ void main() {
     expect(find.text('Vault'), findsOneWidget);
     expect(find.text('Auto-Claim All (1 Free Games)'), findsOneWidget);
     expect(find.text('Claim Website Logins'), findsOneWidget);
-    expect(find.text('1/8 saved ✓'), findsOneWidget);
+    expect(find.text('1/6 saved ✓'), findsOneWidget);
     expect(find.text('GOG.com'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
@@ -226,13 +226,13 @@ void main() {
       cookies: {'gog-al': 'gog_auth_token_123'},
     );
     await state.markPortalLinked(
-      'humble',
+      'itch',
       true,
-      cookies: {'_simpleauth_sess': 'humble_sess_abc'},
+      cookies: {'itchio': 'itch_sess_abc'},
     );
 
     expect(state.isPortalLinked('gog'), isTrue);
-    expect(state.isPortalLinked('humble'), isTrue);
+    expect(state.isPortalLinked('itch'), isTrue);
     expect(state.linkedPortalCount, 2);
     expect(
       AppState.looksLikeAuthenticatedCookies(
@@ -242,17 +242,17 @@ void main() {
 
     final backupJson = await state.exportVaultBackup();
     await state.markPortalLinked('gog', false);
-    await state.markPortalLinked('humble', false);
+    await state.markPortalLinked('itch', false);
     expect(state.linkedPortalCount, 0);
 
     final restored = await state.importVaultBackup(backupJson);
     expect(restored, isTrue);
     expect(state.isPortalLinked('gog'), isTrue);
-    expect(state.isPortalLinked('humble'), isTrue);
+    expect(state.isPortalLinked('itch'), isTrue);
     expect(state.portalCookiesFor('gog')['gog-al'], 'gog_auth_token_123');
     expect(
-      state.portalCookiesFor('humble')['_simpleauth_sess'],
-      'humble_sess_abc',
+      state.portalCookiesFor('itch')['itchio'],
+      'itch_sess_abc',
     );
     state.dispose();
   });

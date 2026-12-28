@@ -434,28 +434,43 @@ class VaultAutoClaimScreen extends StatelessWidget {
                   color: AureonColors.champagneLight,
                 ),
               ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  color: appState.linkedPortalCount > 0
-                      ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
-                      : AureonColors.obsidianElevated,
-                  border: Border.all(
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () async {
+                  final count = await appState.verifyAllPortalSessions();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          '$count/${ClaimPortalSite.allPortals.length} website sessions verified ✓',
+                        ),
+                      ),
+                    );
+                  }
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
                     color: appState.linkedPortalCount > 0
-                        ? AureonColors.emeraldClaim.withValues(alpha: 0.45)
-                        : AureonColors.borderSubtle,
+                        ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
+                        : AureonColors.obsidianElevated,
+                    border: Border.all(
+                      color: appState.linkedPortalCount > 0
+                          ? AureonColors.emeraldClaim.withValues(alpha: 0.45)
+                          : AureonColors.borderSubtle,
+                    ),
                   ),
-                ),
-                child: Text(
-                  '${appState.linkedPortalCount}/${ClaimPortalSite.allPortals.length} saved ✓',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: appState.linkedPortalCount > 0
-                        ? AureonColors.emeraldClaim
-                        : AureonColors.warmGrey,
+                  child: Text(
+                    '${appState.linkedPortalCount}/${ClaimPortalSite.allPortals.length} saved ✓',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: appState.linkedPortalCount > 0
+                          ? AureonColors.emeraldClaim
+                          : AureonColors.warmGrey,
+                    ),
                   ),
                 ),
               ),
