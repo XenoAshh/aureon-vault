@@ -1,11 +1,15 @@
+![Aureon Vault](assets/images/aureon_logo.png)
+
 # Aureon Vault
 
-**Unified Steam & Epic Games Launcher · 30+ Store Deep Discounts · 24/7 Background Free-Game Auto-Claimer (`Android APK` + `Windows .EXE`)**
+**Unified Steam & Epic Games Launcher · 30+ Store Deep Discounts · 24/7 Background Free-Game Auto-Claimer (`Android APK` + Direct `Windows .EXE`)**
 
-Download the latest compiled Android APKs and Windows PC executable from **[Releases (`v1.8.0`)](https://github.com/XenoAshh/aureon-vault/releases/tag/v1.8.0)**:
+Download the latest compiled Android APKs and standalone Windows PC `.exe` from **[Releases (`v1.9.0`)](https://github.com/XenoAshh/aureon-vault/releases/tag/v1.9.0)**:
 - **`AureonVault-arm64.apk`** — Recommended for modern Android phones
-- **`AureonVault-universal.apk`** — All Android CPU architectures
-- **`AureonVault-Windows-x64.zip`** — Compiled Windows PC **`aureon_vault.exe`**
+- **`AureonVault-armeabi-v7a.apk`** — Legacy 32-bit Android ARM devices
+- **`AureonVault-universal.apk`** — Universal Android APK (all CPU architectures)
+- **`AureonVault-Windows-x64.exe`** — Direct standalone Windows PC installer / launcher (single `.exe`)
+- **`AureonVault-Windows-x64.zip`** — Portable Windows x64 archive (`aureon_vault.exe` + runtime)
 
 ---
 
@@ -21,8 +25,10 @@ Download the latest compiled Android APKs and Windows PC executable from **[Rele
 - **Live `₹` Pricing**: Displays Indian Steam (`cc=IN`) and multi-store discounts converted to **`₹`** using live FX rates.
 - **Deep Discount & Budget Filters**: Switch between `75%+ Off`, `90%+ Off`, `Under ₹199`, `100% Free`, `Watchlist`, and `All Sales`.
 
-### 3. Auto-Claim Vault (Hands-Free Queue Runner & Claim Portals)
-- **Sequential Auto-Claim Queue Runner**: Tap **`Auto-Claim All`** or slide **`Claim All Free Now`** to automatically claim every listed free game one by one (`Epic`, `Steam`, `GOG`, `Itch.io`, `IndieGala`, `Prime Gaming / Amazon Luna`)—auto-clicking `Get`, traversing checkout frames, verifying ₹0 total, clicking `Add to library` / license forms, skipping dead/404/ended offers fast, and recording claimed titles straight into your library.
+### 3. Auto-Claim Vault (Hands-Free Queue Runner & Verified Removal)
+- **Sequential Auto-Claim Queue Runner**: Tap **`Auto-Claim All`** or slide **`Claim All Free Now`** to automatically claim every listed free game one by one (`Epic`, `Steam`, `GOG`, `Itch.io`, `IndieGala`, `Prime Gaming / Amazon Luna`)—auto-clicking `Get`, traversing checkout frames, verifying ₹0 total, and clicking `Add to library`.
+- **Account-Verified Claim Cleanup**: Whenever a game shows claimed, Aureon verifies ownership directly against your connected **Steam**, **Epic**, and **GOG.com** account data. Confirmed owned claims are automatically removed from the active giveaway list while preserving your **Library** and **Total Saved ₹** stats.
+- **GOG.com Direct Auth & External Browser Fallback**: Uses GOG's direct OAuth endpoint with third-party cookies enabled and automatically offers/launches external browser handoff if third-party Google/Apple SSO hits WebView restrictions.
 - **Customizable Schedule & Stealth Mode**: Choose check intervals from **15 min to 24 hrs** and run quietly via Android `JobScheduler` with zero circling 24/7 status-bar icon clutter.
 - **Strict No-Packs & No-AI Filters**: Rejects starter packs, DLCs, soundtracks, mobile-only promos, Steam AI-disclosure titles, and comic/visual-novel slop across both Vault drops and Deals.
 - **Persistent Portal Logins**: Shows green **`✓`** checkmarks in front of logged-in claim websites (`Steam`, `Epic Games`, `GOG.com`, `Itch.io`, `Prime Gaming`, `IndieGala`).
@@ -37,3 +43,4 @@ Download the latest compiled Android APKs and Windows PC executable from **[Rele
   ```
 - **Windows PC `.exe`**:
   See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md) or GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)).
+

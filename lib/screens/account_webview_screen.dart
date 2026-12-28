@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
 import '../services/auto_claim_scripts.dart';
@@ -42,6 +43,10 @@ class AccountWebViewScreen extends StatefulWidget {
 }
 
 class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
+  static const String _chromeMobileUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
   final NativeSentinelBridge _bridge = NativeSentinelBridge();
   WebViewController? _controller;
   double _progress = 0.0;
@@ -52,16 +57,21 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   bool _sawAuthGate = false;
   bool _redirectedSteamGamesOnce = false;
   bool _redirectedEpicAccountOnce = false;
+  bool _showExternalBrowserBanner = false;
   Timer? _guidedPollTimer;
+  Timer? _blankWatchTimer;
 
   bool get _supportsWebView =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
+  bool get _isGogPortal => _activePortalSite?.id == 'gog';
+
   @override
   void dispose() {
     _guidedPollTimer?.cancel();
+    _blankWatchTimer?.cancel();
     super.dispose();
   }
 
@@ -137,19 +147,71 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     setState(() {});
   }
 
+  Future<void> _openInExternalBrowser([String? overrideUrl]) async {
+    final raw = (overrideUrl != null && overrideUrl.isNotEmpty)
+        ? overrideUrl
+        : (_currentUrl.isNotEmpty &&
+                !_currentUrl.startsWith('https://external-accounts.gog.com') &&
+                !_currentUrl.contains('accounts.google.com')
+            ? _currentUrl
+            : (_isGogPortal ? 'https://www.gog.com/en/account' : _initialUrl));
+    final uri = Uri.tryParse(raw);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+    if (mounted) {
+      setState(() {
+        _showExternalBrowserBanner = true;
+        _statusLabel =
+            'Opened in external browser — finish login there, then tap Save Session';
+      });
+    }
+  }
+
+  static bool _shouldOffloadToExternalBrowser(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('accounts.google.com') ||
+        lower.contains('appleid.apple.com') ||
+        lower.contains('discord.com/oauth2') ||
+        lower.contains('external-accounts.gog.com');
+  }
+
   void _initWebView() {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(AureonColors.obsidianDeep)
+      ..setUserAgent(_chromeMobileUa)
+      ..setBackgroundColor(
+          _isGogPortal ? Colors.white : AureonColors.obsidianDeep)
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) {
             if (mounted) setState(() => _progress = p / 100.0);
           },
+          onNavigationRequest: (req) {
+            if (_shouldOffloadToExternalBrowser(req.url)) {
+              unawaited(_openInExternalBrowser(
+                req.url.toLowerCase().contains('external-accounts.gog.com')
+                    ? req.url
+                    : req.url,
+              ));
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+          onWebResourceError: (err) {
+            if (err.isForMainFrame == true && mounted) {
+              setState(() {
+                _showExternalBrowserBanner = true;
+                _statusLabel =
+                    'Page issue (${err.description}) — tap Open Browser';
+              });
+            }
+          },
           onPageStarted: (url) {
             if (_isAuthGateUrl(url)) {
               _sawAuthGate = true;
             }
+            _blankWatchTimer?.cancel();
             if (mounted) {
               setState(() {
                 _currentUrl = url;
@@ -160,12 +222,46 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           onPageFinished: (url) async {
             if (!mounted) return;
             setState(() => _currentUrl = url);
+            try {
+              await _controller?.runJavaScript(
+                'window.open = function(u){ if(u){ window.location.href = u; } return window; };',
+              );
+            } catch (_) {}
+            if (_isGogPortal) {
+              _scheduleGogBlankCheck();
+            }
             await _handlePageFinished(url);
           },
         ),
       )
       ..loadRequest(Uri.parse(_initialUrl));
+
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(
+        AndroidWebViewCookieManager(
+          const PlatformWebViewCookieManagerCreationParams(),
+        ).setAcceptThirdPartyCookies(platform, true),
+      );
+    }
+
     _controller = controller;
+  }
+
+  void _scheduleGogBlankCheck() {
+    _blankWatchTimer?.cancel();
+    _blankWatchTimer = Timer(const Duration(milliseconds: 2400), () async {
+      if (!mounted || _controller == null || _completed) return;
+      try {
+        final rawLen = await _controller!.runJavaScriptReturningResult(
+          '(function(){ var b=document.body; return b ? (b.innerText||"").trim().length : 0; })();',
+        );
+        final len = int.tryParse(rawLen.toString().replaceAll('"', '')) ?? 0;
+        if (len < 12 && mounted) {
+          setState(() => _showExternalBrowserBanner = true);
+        }
+      } catch (_) {}
+    });
   }
 
   static bool _isAuthGateUrl(String url) {
@@ -176,7 +272,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         lower.contains('/register') ||
         lower.contains('ap/signin') ||
         lower.contains('/id/login') ||
-        lower.contains('login.gog.com');
+        lower.contains('login.gog.com') ||
+        lower.contains('auth.gog.com');
   }
 
   String _friendlyStatusForUrl(String url) {
@@ -194,6 +291,9 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
       final site = widget.portalSite;
       if (site != null && widget.appState.isPortalLinked(site.id)) {
         return '${site.name} signed in ✓ — session saved';
+      }
+      if (site?.id == 'gog') {
+        return 'Sign in with email or tap Browser for Google login';
       }
       return 'Sign in or register, then tap Save Session';
     }
@@ -691,22 +791,29 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                       const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                   child: Row(
                     children: [
-                      GestureDetector(
-                        onTap: () async {
-                          final nav = Navigator.of(context);
-                          await _bridge.flushWebViewCookies();
-                          if (mounted) nav.pop(false);
-                        },
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AureonColors.obsidianElevated,
-                            border: Border.all(color: AureonColors.borderSubtle),
+                      Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          focusColor:
+                              AureonColors.champagne.withValues(alpha: 0.24),
+                          onTap: () async {
+                            final nav = Navigator.of(context);
+                            await _bridge.flushWebViewCookies();
+                            if (mounted) nav.pop(false);
+                          },
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AureonColors.obsidianElevated,
+                              border:
+                                  Border.all(color: AureonColors.borderSubtle),
+                            ),
+                            child: const Icon(Icons.close_rounded,
+                                size: 18, color: AureonColors.ivoryText),
                           ),
-                          child: const Icon(Icons.close_rounded,
-                              size: 18, color: AureonColors.ivoryText),
                         ),
                       ),
                       const SizedBox(width: 14),
@@ -792,6 +899,32 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                               ),
                             ),
                           ),
+                        if (_supportsWebView)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: Tooltip(
+                              message: 'Open in External Browser',
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () => unawaited(_openInExternalBrowser()),
+                                child: Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AureonColors.obsidianElevated,
+                                    border: Border.all(
+                                        color: AureonColors.borderChampagne),
+                                  ),
+                                  child: const Icon(
+                                    Icons.open_in_new_rounded,
+                                    size: 15,
+                                    color: AureonColors.champagne,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         GlossyFilterPill(
                           label: 'Save Session',
                           selected: true,
@@ -837,6 +970,50 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                           },
                         ),
                     ],
+                  ),
+                ),
+              if (_supportsWebView &&
+                  (_isGogPortal || _showExternalBrowserBanner))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: GlossyGlassCard(
+                    borderRadius: 16,
+                    highlight: _showExternalBrowserBanner,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.public_rounded,
+                          size: 16,
+                          color: _showExternalBrowserBanner
+                              ? AureonColors.amberWarn
+                              : AureonColors.champagne,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _showExternalBrowserBanner
+                                ? 'Black screen or Google OAuth? Finish GOG login in external browser, then tap Save Session.'
+                                : 'Using Google login or seeing issues? Open GOG.com in Chrome/Browser.',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AureonColors.ivoryText,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GlossyFilterPill(
+                          label: 'Open Browser',
+                          selected: true,
+                          icon: Icons.open_in_new_rounded,
+                          onTap: () => unawaited(_openInExternalBrowser()),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               if (_progress > 0 && _progress < 1)

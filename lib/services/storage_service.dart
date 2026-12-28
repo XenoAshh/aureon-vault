@@ -164,6 +164,7 @@ class StorageService {
   static const _kWatchlist = 'aureon_watchlist_v1';
   static const _kLinkedPortals = 'aureon_linked_portals_v1';
   static const _kIgnoredDrops = 'aureon_ignored_drops_v1';
+  static const _kClaimedRemovedDrops = 'aureon_claimed_removed_v1';
 
   Future<bool> hasHandledPermissions() async {
     final prefs = await _prefs;
@@ -230,6 +231,16 @@ class StorageService {
     await prefs.setStringList(_kIgnoredDrops, ids.toList());
   }
 
+  Future<Set<String>> loadClaimedRemovedDropIds() async {
+    final prefs = await _prefs;
+    return (prefs.getStringList(_kClaimedRemovedDrops) ?? const []).toSet();
+  }
+
+  Future<void> saveClaimedRemovedDropIds(Set<String> ids) async {
+    final prefs = await _prefs;
+    await prefs.setStringList(_kClaimedRemovedDrops, ids.toList());
+  }
+
   static const _kPortalCookiesPrefix = 'aureon_portal_cookies_v1_';
 
   Future<Map<String, String>> loadPortalCookies(String portalId) async {
@@ -270,6 +281,7 @@ class StorageService {
       'settings': (await loadSettings()).toJson(),
       'watchlist': (await loadWatchlist()).map((e) => e.toJson()).toList(),
       'ignoredDrops': (await loadIgnoredDropIds()).toList(),
+      'claimedRemovedDrops': (await loadClaimedRemovedDropIds()).toList(),
       'library': (await loadLibrary()).map((e) => e.toJson()).toList(),
     };
     return jsonEncode(payload);
@@ -335,6 +347,13 @@ class StorageService {
       if (decoded['ignoredDrops'] is List<dynamic>) {
         await saveIgnoredDropIds(
           (decoded['ignoredDrops'] as List<dynamic>)
+              .map((e) => e.toString())
+              .toSet(),
+        );
+      }
+      if (decoded['claimedRemovedDrops'] is List<dynamic>) {
+        await saveClaimedRemovedDropIds(
+          (decoded['claimedRemovedDrops'] as List<dynamic>)
               .map((e) => e.toString())
               .toSet(),
         );

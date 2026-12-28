@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
 import '../services/auto_claim_scripts.dart';
@@ -47,6 +48,10 @@ class AutoClaimRunnerScreen extends StatefulWidget {
 }
 
 class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
+  static const String _chromeMobileUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
   final NativeSentinelBridge _bridge = NativeSentinelBridge();
   late final List<_RunnerQueueEntry> _entries;
   final Set<String> _queuedIds = {};
@@ -94,11 +99,32 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
   void _initWebView() {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent(_chromeMobileUa)
       ..setBackgroundColor(AureonColors.obsidianDeep)
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) {
             if (mounted) setState(() => _pageProgress = p / 100.0);
+          },
+          onNavigationRequest: (req) {
+            final lower = req.url.toLowerCase();
+            if (lower.contains('accounts.google.com') ||
+                lower.contains('appleid.apple.com') ||
+                lower.contains('external-accounts.gog.com')) {
+              unawaited(
+                launchUrl(Uri.parse(req.url),
+                    mode: LaunchMode.externalApplication),
+              );
+              if (mounted) {
+                setState(() {
+                  _waitingForUser = true;
+                  _bannerMessage =
+                      'Opened external browser login — finish there, then tap Mark Done';
+                });
+              }
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
           },
           onPageStarted: (url) {
             if (!mounted) return;
@@ -122,6 +148,15 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
           },
         ),
       );
+
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(
+        AndroidWebViewCookieManager(
+          const PlatformWebViewCookieManagerCreationParams(),
+        ).setAcceptThirdPartyCookies(platform, true),
+      );
+    }
     _controller = controller;
   }
 
@@ -157,9 +192,9 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
               .where((e) => e.status == _QueueItemStatus.alreadyOwned)
               .length;
           _bannerMessage = claimedCount > 0
-              ? 'Finished — Claimed $claimedCount game(s) automatically!'
+              ? 'Finished — Verified $claimedCount game(s) in account & removed from list!'
               : (ownedCount > 0
-                  ? 'Vault checked — $ownedCount game(s) already in your accounts.'
+                  ? 'Vault verified — $ownedCount already-owned game(s) cleared from list.'
                   : 'Queue completed.');
         });
       }
@@ -344,6 +379,7 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
           portal,
           status: _QueueItemStatus.claimed,
           message: res.step,
+          verifiedByAutomation: true,
         );
         return;
       }
@@ -354,6 +390,7 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
           portal,
           status: _QueueItemStatus.alreadyOwned,
           message: res.step,
+          verifiedByAutomation: true,
         );
         return;
       }
@@ -397,6 +434,7 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
     ClaimPortalSite? portal, {
     required _QueueItemStatus status,
     required String message,
+    bool verifiedByAutomation = false,
   }) async {
     await _bridge.flushWebViewCookies();
     if (portal != null) {
@@ -412,10 +450,30 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
       }
     }
 
+    var resolvedStatus = status;
+    var resolvedMessage = message;
+
     if (status == _QueueItemStatus.claimed) {
-      await widget.appState.markEpicDropManuallyClaimed(entry.drop);
+      final verified = await widget.appState.markEpicDropManuallyClaimed(
+        entry.drop,
+        verifiedInAccount: verifiedByAutomation,
+      );
+      if (!verified) {
+        resolvedStatus = _QueueItemStatus.skipped;
+        resolvedMessage =
+            'Not confirmed in ${entry.drop.store.label} account yet — kept in list';
+      } else {
+        resolvedMessage =
+            'Verified in ${entry.drop.store.label} account ✓ — moved to Library';
+      }
     } else if (status == _QueueItemStatus.alreadyOwned) {
-      await widget.appState.markDropAlreadyOwned(entry.drop, note: message);
+      await widget.appState.markDropAlreadyOwned(
+        entry.drop,
+        note: message,
+        verifiedInAccount: verifiedByAutomation,
+      );
+      resolvedMessage =
+          'Confirmed in ${entry.drop.store.label} account ✓ — removed from drops';
     } else if (status == _QueueItemStatus.skipped) {
       await widget.appState.updateDropNote(
         entry.drop,
@@ -426,8 +484,8 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
 
     if (mounted) {
       setState(() {
-        entry.status = status;
-        entry.statusLine = message;
+        entry.status = resolvedStatus;
+        entry.statusLine = resolvedMessage;
         _waitingForUser = false;
       });
     }
@@ -549,25 +607,32 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
                       const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                   child: Row(
                     children: [
-                      GestureDetector(
-                        onTap: () => Navigator.of(context).pop(claimedCount > 0),
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AureonColors.obsidianElevated,
-                            border:
-                                Border.all(color: AureonColors.borderSubtle),
-                          ),
-                          child: Icon(
-                            _finishedAll
-                                ? Icons.check_rounded
-                                : Icons.close_rounded,
-                            size: 18,
-                            color: _finishedAll
-                                ? AureonColors.emeraldClaim
-                                : AureonColors.ivoryText,
+                      Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          focusColor:
+                              AureonColors.champagne.withValues(alpha: 0.24),
+                          onTap: () =>
+                              Navigator.of(context).pop(claimedCount > 0),
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AureonColors.obsidianElevated,
+                              border:
+                                  Border.all(color: AureonColors.borderSubtle),
+                            ),
+                            child: Icon(
+                              _finishedAll
+                                  ? Icons.check_rounded
+                                  : Icons.close_rounded,
+                              size: 18,
+                              color: _finishedAll
+                                  ? AureonColors.emeraldClaim
+                                  : AureonColors.ivoryText,
+                            ),
                           ),
                         ),
                       ),
@@ -723,9 +788,9 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
                                             Text(
                                               currentEntry.drop.store.shortTag,
                                               style: const TextStyle(
-                                                fontSize: 10.5,
+                                                fontSize: 11,
                                                 fontWeight: FontWeight.w700,
-                                                letterSpacing: 1.1,
+                                                letterSpacing: 1.0,
                                                 color:
                                                     AureonColors.emeraldClaim,
                                               ),

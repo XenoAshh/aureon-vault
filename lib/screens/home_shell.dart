@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../services/app_state.dart';
@@ -146,9 +147,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       style: TextStyle(
                         fontFamily: 'Outfit',
                         fontSize: 38,
-                        fontWeight: FontWeight.w300,
+                        fontWeight: FontWeight.w400,
                         color: AureonColors.champagne,
-                        letterSpacing: 1.2,
+                        letterSpacing: 1.0,
                       ),
                     ),
                     const SizedBox(height: 18),
@@ -156,7 +157,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       width: 24,
                       height: 24,
                       child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
+                        strokeWidth: 1.8,
                         color: AureonColors.champagne,
                       ),
                     ),
@@ -250,10 +251,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
-                  // GPU-fast glossy pill bottom navigation dock (zero BackdropFilter drag overhead)
+                  // Soft unified bottom gradient fade so scrolling items fade smoothly behind floating dock
                   Positioned(
-                    left: 24,
-                    right: 24,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 92,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              AureonColors.obsidianDeep.withValues(alpha: 0.72),
+                              AureonColors.obsidianDeep,
+                            ],
+                            stops: const [0.0, 0.55, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // GPU-fast glossy pill bottom navigation dock
+                  Positioned(
+                    left: 20,
+                    right: 20,
                     bottom: 20,
                     child: SafeArea(
                       top: false,
@@ -267,9 +291,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
                               colors: [
-                                Color(0xF025221E),
-                                Color(0xFA12100E),
+                                Color(0xF226221D),
+                                Color(0xFA161310),
+                                Color(0xFC0E0C0A),
                               ],
+                              stops: [0.0, 0.52, 1.0],
                             ),
                             border: Border.all(
                               color: AureonColors.borderChampagne,
@@ -277,9 +303,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             boxShadow: const [
                               BoxShadow(
-                                color: Color(0xAA000000),
-                                blurRadius: 20,
+                                color: AureonColors.shadowWarmDeep,
+                                blurRadius: 22,
                                 offset: Offset(0, 10),
+                              ),
+                              BoxShadow(
+                                color: Color(0x20E5C5A3),
+                                blurRadius: 12,
                               ),
                             ],
                           ),
@@ -323,6 +353,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     HapticFeedback.selectionClick();
     setState(() => _tabIndex = idx);
     if (idx == 2) {
+      unawaited(widget.appState.verifyAndPruneClaimedDrops());
       widget.appState.scanFreeDrops(runAutoClaimIfEnabled: true);
     }
   }
@@ -346,68 +377,80 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          height: 48,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            gradient: selected
-                ? const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      AureonColors.champagneLight,
-                      AureonColors.champagne,
-                    ],
-                  )
-                : null,
-            boxShadow: selected
-                ? const [
-                    BoxShadow(
-                      color: Color(0x38E5C5A3),
-                      blurRadius: 10,
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 18,
-                color: selected
-                    ? AureonColors.obsidianDeep
-                    : AureonColors.warmGrey,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontFamily: 'Outfit',
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(28),
+          focusColor: AureonColors.champagne.withValues(alpha: 0.28),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              gradient: selected
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        AureonColors.champagneLight,
+                        AureonColors.champagne,
+                        AureonColors.champagneDeep,
+                      ],
+                      stops: [0.0, 0.55, 1.0],
+                    )
+                  : null,
+              boxShadow: selected
+                  ? const [
+                      BoxShadow(
+                        color: AureonColors.shadowChampagne,
+                        blurRadius: 10,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 17.5,
                   color: selected
                       ? AureonColors.obsidianDeep
-                      : AureonColors.ivoryText,
+                      : AureonColors.warmGrey,
                 ),
-              ),
-              if (badge > 0 && !selected) ...[
                 const SizedBox(width: 5),
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AureonColors.champagne,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Outfit',
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? AureonColors.obsidianDeep
+                          : AureonColors.ivoryText,
+                    ),
                   ),
                 ),
+                if (badge > 0 && !selected) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AureonColors.champagne,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

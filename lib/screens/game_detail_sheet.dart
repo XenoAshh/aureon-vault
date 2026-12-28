@@ -257,11 +257,11 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                                               begin: Alignment.topCenter,
                                               end: Alignment.bottomCenter,
                                               colors: [
-                                                Colors.black
-                                                    .withValues(alpha: 0.15),
+                                                AureonColors.obsidianBase
+                                                    .withValues(alpha: 0.16),
                                                 Colors.transparent,
                                                 AureonColors.obsidianDeep
-                                                    .withValues(alpha: 0.78),
+                                                    .withValues(alpha: 0.8),
                                               ],
                                             ),
                                           ),
@@ -273,19 +273,33 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                                 Positioned(
                                   left: 0,
                                   top: 34,
-                                  child: GlossyCalloutNode(
-                                    text: _calloutOne,
-                                    arrowOnRight: true,
-                                    onTap: _handlePrimaryAction,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth:
+                                          MediaQuery.sizeOf(context).width *
+                                              0.62,
+                                    ),
+                                    child: GlossyCalloutNode(
+                                      text: _calloutOne,
+                                      arrowOnRight: true,
+                                      onTap: _handlePrimaryAction,
+                                    ),
                                   ),
                                 ),
                                 Positioned(
                                   right: 0,
                                   bottom: 44,
-                                  child: GlossyCalloutNode(
-                                    text: _calloutTwo,
-                                    arrowOnRight: false,
-                                    onTap: _handlePrimaryAction,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth:
+                                          MediaQuery.sizeOf(context).width *
+                                              0.62,
+                                    ),
+                                    child: GlossyCalloutNode(
+                                      text: _calloutTwo,
+                                      arrowOnRight: false,
+                                      onTap: _handlePrimaryAction,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -363,22 +377,37 @@ class _GameDetailSheetState extends State<GameDetailSheet> {
                                   const SizedBox(height: 14),
                                   Row(
                                     children: [
-                                      Text(
-                                        widget.deal!.normalPriceFormatted,
-                                        style: const TextStyle(
-                                          decoration:
-                                              TextDecoration.lineThrough,
-                                          color: AureonColors.mutedSlate,
-                                          fontSize: 14,
+                                      if (widget.deal!.normalPrice >
+                                          widget.deal!.salePrice) ...[
+                                        Flexible(
+                                          child: Text(
+                                            widget.deal!.normalPriceFormatted,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              decoration:
+                                                  TextDecoration.lineThrough,
+                                              fontFeatures:
+                                                  AureonColors.numericFeatures,
+                                              color: AureonColors.mutedSlate,
+                                              fontSize: 14,
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Text(
-                                        widget.deal!.salePriceFormatted,
-                                        style: const TextStyle(
-                                          fontFamily: 'Outfit',
-                                          fontSize: 24,
-                                          color: AureonColors.champagneLight,
+                                        const SizedBox(width: 10),
+                                      ],
+                                      Flexible(
+                                        child: Text(
+                                          widget.deal!.salePriceFormatted,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontFamily: 'Outfit',
+                                            fontSize: 24,
+                                            fontFeatures:
+                                                AureonColors.numericFeatures,
+                                            color: AureonColors.champagneLight,
+                                          ),
                                         ),
                                       ),
                                       const Spacer(),

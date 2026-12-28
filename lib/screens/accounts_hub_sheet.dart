@@ -19,7 +19,7 @@ class AccountsHubSheet extends StatefulWidget {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.62),
+      barrierColor: AureonColors.shadowWarmDeep.withValues(alpha: 0.78),
       sheetAnimationStyle: AnimationStyle(
         duration: Duration(milliseconds: fast ? 110 : 175),
         reverseDuration: Duration(milliseconds: fast ? 90 : 135),
@@ -80,9 +80,9 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
               child: SingleChildScrollView(
                 physics: const ClampingScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  22,
+                  20,
                   12,
-                  22,
+                  20,
                   24 + MediaQuery.of(context).viewInsets.bottom,
                 ),
                 child: Column(
@@ -731,11 +731,11 @@ class _AccountsHubSheetState extends State<AccountsHubSheet> {
                           SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'PC (.exe) Source Ready: Run "flutter build windows --release" inside aureon_vault on Windows.',
+                              'PC Desktop (.exe): Download AureonVault-Windows-x64.exe directly from GitHub Releases (portable .zip also available).',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: AureonColors.warmGrey,
-                                height: 1.35,
+                                height: 1.4,
                               ),
                             ),
                           ),

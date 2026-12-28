@@ -49,7 +49,7 @@ class DesktopRailSidebar extends StatelessWidget {
         border: Border.all(color: AureonColors.borderChampagne, width: 0.9),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x66000000),
+            color: AureonColors.shadowWarmDeep,
             blurRadius: 20,
             offset: Offset(0, 10),
           ),
@@ -95,9 +95,10 @@ class DesktopRailSidebar extends StatelessWidget {
                               Text(
                                 'PC EDITION • INR ₹',
                                 style: TextStyle(
-                                  fontSize: 10,
-                                  letterSpacing: 0.8,
+                                  fontSize: 11,
+                                  letterSpacing: 0.75,
                                   color: AureonColors.champagne,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ],
@@ -158,7 +159,7 @@ class DesktopRailSidebar extends StatelessWidget {
                                   'All-time low ₹ tracker',
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 11,
                                     color: AureonColors.warmGrey,
                                   ),
                                 ),
@@ -199,32 +200,44 @@ class DesktopRailSidebar extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              GestureDetector(
-                                onTap: () => appState.enrichLibraryValuations(
-                                    maxGames: 140),
-                                child: appState.valuatingLibrary
-                                    ? const SizedBox(
-                                        width: 13,
-                                        height: 13,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 1.5,
-                                          color: AureonColors.champagne,
-                                        ),
-                                      )
-                                    : const Icon(Icons.refresh_rounded,
-                                        size: 15, color: AureonColors.champagne),
+                              Material(
+                                type: MaterialType.transparency,
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  focusColor: AureonColors.champagne
+                                      .withValues(alpha: 0.24),
+                                  onTap: () => appState.enrichLibraryValuations(
+                                      maxGames: 140),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: appState.valuatingLibrary
+                                        ? const SizedBox(
+                                            width: 13,
+                                            height: 13,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.5,
+                                              color: AureonColors.champagne,
+                                            ),
+                                          )
+                                        : const Icon(Icons.refresh_rounded,
+                                            size: 15,
+                                            color: AureonColors.champagne),
+                                  ),
+                                ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 6),
                           Text(
                             worth.totalValueInr > 0
-                                ? CurrencyFormatter.formatInr(worth.totalValueInr)
+                                ? CurrencyFormatter.formatInr(
+                                    worth.totalValueInr)
                                 : '₹0',
                             style: const TextStyle(
                               fontFamily: 'Outfit',
                               fontSize: 24,
                               fontWeight: FontWeight.w500,
+                              fontFeatures: AureonColors.numericFeatures,
                               color: AureonColors.champagne,
                             ),
                           ),
@@ -232,7 +245,8 @@ class DesktopRailSidebar extends StatelessWidget {
                             '${worth.rankTitle} • ${worth.pricedCount}/${worth.totalGames} priced',
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 10.5,
+                              fontSize: 11,
+                              fontFeatures: AureonColors.numericFeatures,
                               color: AureonColors.warmGrey,
                             ),
                           ),
@@ -245,7 +259,8 @@ class DesktopRailSidebar extends StatelessWidget {
                                 children: [
                                   if (steamPct > 0)
                                     Expanded(
-                                      flex: (steamPct * 100).round().clamp(1, 100),
+                                      flex:
+                                          (steamPct * 100).round().clamp(1, 100),
                                       child: Container(
                                           color: AureonColors.steamAccent),
                                     ),
@@ -269,7 +284,8 @@ class DesktopRailSidebar extends StatelessWidget {
                                   'Steam ${CurrencyFormatter.formatCompactInr(worth.steamValueInr)}',
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 11,
+                                    fontFeatures: AureonColors.numericFeatures,
                                     color: AureonColors.steamAccent,
                                   ),
                                 ),
@@ -281,7 +297,8 @@ class DesktopRailSidebar extends StatelessWidget {
                                   textAlign: TextAlign.right,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 11,
+                                    fontFeatures: AureonColors.numericFeatures,
                                     color: AureonColors.champagne,
                                   ),
                                 ),
@@ -326,31 +343,35 @@ class _SidebarNavTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          color: selected
-              ? AureonColors.champagne.withValues(alpha: 0.16)
-              : Colors.transparent,
-          border: Border.all(
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
             color: selected
-                ? AureonColors.champagne.withValues(alpha: 0.55)
+                ? AureonColors.champagne.withValues(alpha: 0.16)
                 : Colors.transparent,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 18,
+            border: Border.all(
               color: selected
-                  ? AureonColors.champagne
-                  : AureonColors.warmGrey,
+                  ? AureonColors.champagne.withValues(alpha: 0.55)
+                  : Colors.transparent,
             ),
-            const SizedBox(width: 10),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: selected
+                    ? AureonColors.champagne
+                    : AureonColors.warmGrey,
+              ),
+              const SizedBox(width: 10),
             Expanded(
               child: Text(
                 label,
@@ -369,12 +390,14 @@ class _SidebarNavTile extends StatelessWidget {
                 trailing!,
                 style: TextStyle(
                   fontSize: 11,
+                  fontFeatures: AureonColors.numericFeatures,
                   color: selected
                       ? AureonColors.champagne
                       : AureonColors.mutedSlate,
                 ),
               ),
           ],
+        ),
         ),
       ),
     );
@@ -532,9 +555,13 @@ class _DesktopPriceHistoryPanelState extends State<DesktopPriceHistoryPanel> {
                   h.isAtOrNearHistoricalLow
                       ? 'BUY NOW • Near Historical Low'
                       : 'WAIT • Lower Before (${CurrencyFormatter.formatInr(h.historicalLowInr)})',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
+                    fontFeatures: AureonColors.numericFeatures,
                     color: h.isAtOrNearHistoricalLow
                         ? AureonColors.emeraldClaim
                         : AureonColors.amberWarn,
@@ -587,7 +614,10 @@ class _DesktopPriceHistoryPanelState extends State<DesktopPriceHistoryPanel> {
                   h.points.first.label,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      fontSize: 10, color: AureonColors.mutedSlate),
+                    fontSize: 11,
+                    fontFeatures: AureonColors.numericFeatures,
+                    color: AureonColors.mutedSlate,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -598,7 +628,10 @@ class _DesktopPriceHistoryPanelState extends State<DesktopPriceHistoryPanel> {
                   textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      fontSize: 10.5, color: AureonColors.emeraldClaim),
+                    fontSize: 11,
+                    fontFeatures: AureonColors.numericFeatures,
+                    color: AureonColors.emeraldClaim,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -608,7 +641,10 @@ class _DesktopPriceHistoryPanelState extends State<DesktopPriceHistoryPanel> {
                   textAlign: TextAlign.right,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      fontSize: 10, color: AureonColors.mutedSlate),
+                    fontSize: 11,
+                    fontFeatures: AureonColors.numericFeatures,
+                    color: AureonColors.mutedSlate,
+                  ),
                 ),
               ),
             ],
@@ -665,9 +701,13 @@ class _MarketStatCol extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 10.5, color: AureonColors.mutedSlate)),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              color: AureonColors.mutedSlate,
+            ),
+          ),
           const SizedBox(height: 2),
           Text(
             value,
@@ -675,6 +715,7 @@ class _MarketStatCol extends StatelessWidget {
               fontFamily: 'Outfit',
               fontSize: 19,
               fontWeight: FontWeight.w500,
+              fontFeatures: AureonColors.numericFeatures,
               color: color,
             ),
           ),
@@ -682,8 +723,10 @@ class _MarketStatCol extends StatelessWidget {
             sub,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style:
-                const TextStyle(fontSize: 10.5, color: AureonColors.warmGrey),
+            style: const TextStyle(
+              fontSize: 11,
+              color: AureonColors.warmGrey,
+            ),
           ),
         ],
       ),
@@ -886,31 +929,38 @@ class _DesktopMarketWatchRailState extends State<DesktopMarketWatchRail> {
                   ),
                 ),
               ),
-              GestureDetector(
-                onTap: widget.onOpenCustomLookup,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    color: AureonColors.champagne.withValues(alpha: 0.14),
-                    border: Border.all(color: AureonColors.borderChampagne),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.search_rounded,
-                          size: 13, color: AureonColors.champagne),
-                      SizedBox(width: 4),
-                      Text(
-                        'Lookup',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AureonColors.champagne,
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+                  onTap: widget.onOpenCustomLookup,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: AureonColors.champagne.withValues(alpha: 0.14),
+                      border: Border.all(color: AureonColors.borderChampagne),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.search_rounded,
+                            size: 13, color: AureonColors.champagne),
+                        SizedBox(width: 4),
+                        Text(
+                          'Lookup',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AureonColors.champagne,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

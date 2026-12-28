@@ -891,6 +891,57 @@ class DealsService {
     );
   }
 
+  /// Checks GOG's authenticated account library endpoint to verify if [title] is in the user's GOG account.
+  Future<AccountOwnershipStatus> verifyGogGameInAccount({
+    required String title,
+    required Map<String, String> cookies,
+  }) async {
+    if (cookies.isEmpty) return AccountOwnershipStatus.unverifiable;
+    final normTarget = title
+        .toLowerCase()
+        .replaceAll(RegExp(r'\(gog\)', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    if (normTarget.isEmpty) return AccountOwnershipStatus.unverifiable;
+
+    try {
+      final cookieHeader =
+          cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      final resp = await _client
+          .get(
+            Uri.parse(
+              'https://www.gog.com/account/getFilteredProducts?mediaType=1&search=${Uri.encodeQueryComponent(normTarget)}',
+            ),
+            headers: {
+              'User-Agent': _userAgent,
+              'Cookie': cookieHeader,
+              'Referer': 'https://www.gog.com/en/account',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (resp.statusCode == 200 && resp.body.trimLeft().startsWith('{')) {
+        final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+        final products = decoded['products'] as List<dynamic>? ?? [];
+        for (final p in products.whereType<Map<String, dynamic>>()) {
+          final pTitle = (p['title']?.toString() ?? '')
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+              .trim();
+          if (pTitle.isNotEmpty &&
+              (pTitle == normTarget ||
+                  pTitle.contains(normTarget) ||
+                  normTarget.contains(pTitle))) {
+            return AccountOwnershipStatus.confirmedOwned;
+          }
+        }
+        return AccountOwnershipStatus.confirmedMissing;
+      }
+    } catch (_) {}
+    return AccountOwnershipStatus.unverifiable;
+  }
+
   StorePlatform _detectStoreFromText(String text) {
     final lower = text.toLowerCase();
     if (lower.contains('epic')) return StorePlatform.epic;

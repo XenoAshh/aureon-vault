@@ -846,4 +846,51 @@ class SteamService {
       message: 'Tap to finish claiming on Steam Store.',
     );
   }
+
+  /// Verifies against live authenticated Steam endpoints whether [appId] or [title]
+  /// is currently inside the user's Steam account.
+  Future<AccountOwnershipStatus> verifyGameInAccount({
+    required String title,
+    String? appId,
+    required Map<String, String> cookies,
+  }) async {
+    if ((cookies['steamLoginSecure']?.isEmpty ?? true) ||
+        (cookies['sessionid']?.isEmpty ?? true)) {
+      return AccountOwnershipStatus.unverifiable;
+    }
+
+    var checkedEndpoint = false;
+    try {
+      final resp = await _client
+          .get(
+            Uri.parse('https://store.steampowered.com/dynamicstore/userdata/'),
+            headers: _headers(cookies),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200 && resp.body.trimLeft().startsWith('{')) {
+        final map = jsonDecode(resp.body) as Map<String, dynamic>;
+        final owned = (map['rgOwnedApps'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toSet();
+        if (owned.isNotEmpty) {
+          checkedEndpoint = true;
+          if (appId != null && appId.isNotEmpty && owned.contains(appId)) {
+            return AccountOwnershipStatus.confirmedOwned;
+          }
+        }
+      }
+    } catch (_) {}
+
+    final licenses = await fetchAccountLicenseNormalizedNames(cookies);
+    if (licenses.isNotEmpty) {
+      checkedEndpoint = true;
+      if (titleMatchesLicenseSet(title, licenses)) {
+        return AccountOwnershipStatus.confirmedOwned;
+      }
+    }
+
+    return checkedEndpoint
+        ? AccountOwnershipStatus.confirmedMissing
+        : AccountOwnershipStatus.unverifiable;
+  }
 }

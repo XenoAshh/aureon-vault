@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 class AureonColors {
   AureonColors._();
 
-  // Core Obsidian & Warm Charcoal Surfaces (inspired by reference)
+  // Core Obsidian & Warm Charcoal Surfaces (unified warm obsidian-bronze hue family)
   static const Color obsidianDeep = Color(0xFF08080A);
   static const Color obsidianBase = Color(0xFF100F0D);
   static const Color obsidianMid = Color(0xFF181512);
@@ -17,10 +17,10 @@ class AureonColors {
   static const Color champagneDeep = Color(0xFFC5A079);
   static const Color champagneGlow = Color(0x30E5C5A3);
 
-  // Warm Neutrals & Typography
+  // Warm Neutrals & High-Contrast Typography
   static const Color ivoryText = Color(0xFFF4EFE8);
-  static const Color warmGrey = Color(0xFF9E978E);
-  static const Color mutedSlate = Color(0xFF6B655E);
+  static const Color warmGrey = Color(0xFFAEA69C);
+  static const Color mutedSlate = Color(0xFF8C847A);
 
   // Specular & Glass Borders
   static const Color glassFillLight = Color(0x18FFFFFF);
@@ -28,6 +28,17 @@ class AureonColors {
   static const Color borderTopHighlight = Color(0x47FFFFFF);
   static const Color borderChampagne = Color(0x4DE5C5A3);
   static const Color borderSubtle = Color(0x1FFFFFFF);
+
+  // Color-tinted warm shadows (replacing plain black shadows)
+  static const Color shadowWarmDeep = Color(0x8A150F09);
+  static const Color shadowWarmSoft = Color(0x66120D07);
+  static const Color shadowChampagne = Color(0x44E5C5A3);
+
+  // Tabular + slashed-zero numeric rendering features
+  static const List<FontFeature> numericFeatures = [
+    FontFeature.tabularFigures(),
+    FontFeature.slashedZero(),
+  ];
 
   // Store & Semantic Accents (subtle, luxury-tuned)
   static const Color steamAccent = Color(0xFF8BBCE8);
@@ -47,6 +58,10 @@ class AureonTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: AureonColors.obsidianDeep,
+      focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+      hoverColor: AureonColors.champagne.withValues(alpha: 0.08),
+      highlightColor: AureonColors.champagne.withValues(alpha: 0.14),
+      splashColor: AureonColors.champagne.withValues(alpha: 0.12),
       colorScheme: const ColorScheme.dark(
         primary: AureonColors.champagne,
         onPrimary: AureonColors.obsidianBase,
@@ -60,18 +75,18 @@ class AureonTheme {
       textTheme: const TextTheme(
         displayLarge: TextStyle(
           fontFamily: 'Outfit',
-          fontSize: 44,
-          fontWeight: FontWeight.w300,
-          letterSpacing: -1.1,
-          height: 1.03,
+          fontSize: 42,
+          fontWeight: FontWeight.w400,
+          letterSpacing: -0.9,
+          height: 1.05,
           color: AureonColors.champagne,
         ),
         displayMedium: TextStyle(
           fontFamily: 'Outfit',
-          fontSize: 36,
-          fontWeight: FontWeight.w300,
-          letterSpacing: -0.8,
-          height: 1.06,
+          fontSize: 34,
+          fontWeight: FontWeight.w400,
+          letterSpacing: -0.6,
+          height: 1.08,
           color: AureonColors.champagne,
         ),
         headlineMedium: TextStyle(
@@ -84,7 +99,7 @@ class AureonTheme {
         titleLarge: TextStyle(
           fontFamily: 'Outfit',
           fontSize: 18,
-          fontWeight: FontWeight.w400,
+          fontWeight: FontWeight.w500,
           letterSpacing: 0.1,
           color: AureonColors.ivoryText,
         ),
@@ -105,8 +120,15 @@ class AureonTheme {
           fontFamily: 'PlusJakartaSans',
           fontSize: 11.5,
           fontWeight: FontWeight.w500,
-          letterSpacing: 0.5,
+          letterSpacing: 0.4,
           color: AureonColors.champagne,
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide:
+              const BorderSide(color: AureonColors.champagne, width: 1.3),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -118,7 +140,7 @@ class AureonTheme {
         ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AureonColors.borderChampagne, width: 0.8),
+          side: const BorderSide(color: AureonColors.borderChampagne, width: 0.9),
         ),
         behavior: SnackBarBehavior.floating,
       ),

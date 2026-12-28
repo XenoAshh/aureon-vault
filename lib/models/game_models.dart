@@ -796,12 +796,15 @@ class ClaimPortalSite {
     ClaimPortalSite(
       id: 'gog',
       name: 'GOG.com',
-      loginUrl: 'https://www.gog.com/en/account',
+      loginUrl:
+          'https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fwww.gog.com%2Fon_login_success&response_type=code&layout=default',
       giveawaysUrl: 'https://www.gog.com/en/#giveaway',
       domainCheck: 'https://www.gog.com',
       cookieUrls: [
         'https://www.gog.com',
         'https://login.gog.com',
+        'https://auth.gog.com',
+        'https://external-accounts.gog.com',
       ],
     ),
     ClaimPortalSite(
@@ -922,4 +925,10 @@ class LibraryValuationSummary {
     if (totalGames > 0) return 'Vault Curator';
     return 'Starter Vault';
   }
+}
+
+enum AccountOwnershipStatus {
+  confirmedOwned,
+  confirmedMissing,
+  unverifiable,
 }

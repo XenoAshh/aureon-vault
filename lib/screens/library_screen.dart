@@ -169,7 +169,12 @@ class LibraryScreen extends StatelessWidget {
                               appState.allLibraryGames.isEmpty
                                   ? 'Connect Steam & Epic to unify your games'
                                   : '${appState.allLibraryGames.length} Owned • $steamCount Steam • $epicCount Epic${appState.installedPcCount > 0 ? ' • ${appState.installedPcCount} Installed' : ''}',
-                              style: Theme.of(context).textTheme.bodyMedium,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                    fontFeatures: AureonColors.numericFeatures,
+                                  ),
                             ),
                           ],
                         ),
@@ -211,22 +216,29 @@ class LibraryScreen extends StatelessWidget {
                           ),
                         ),
                       ),
-                      GestureDetector(
-                        onTap: appState.toggleCapsuleGridMode,
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AureonColors.obsidianElevated,
-                            border: Border.all(color: AureonColors.borderSubtle),
-                          ),
-                          child: Icon(
-                            appState.capsuleGridMode
-                                ? Icons.view_list_rounded
-                                : Icons.grid_view_rounded,
-                            size: 18,
-                            color: AureonColors.champagne,
+                      Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          focusColor:
+                              AureonColors.champagne.withValues(alpha: 0.24),
+                          onTap: appState.toggleCapsuleGridMode,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AureonColors.obsidianElevated,
+                              border:
+                                  Border.all(color: AureonColors.borderSubtle),
+                            ),
+                            child: Icon(
+                              appState.capsuleGridMode
+                                  ? Icons.view_list_rounded
+                                  : Icons.grid_view_rounded,
+                              size: 18,
+                              color: AureonColors.champagne,
+                            ),
                           ),
                         ),
                       ),
@@ -285,6 +297,8 @@ class LibraryScreen extends StatelessWidget {
                                                 fontFamily: 'Outfit',
                                                 fontSize: 17,
                                                 fontWeight: FontWeight.w500,
+                                                fontFeatures:
+                                                    AureonColors.numericFeatures,
                                                 color:
                                                     AureonColors.champagneLight,
                                               ),
@@ -297,6 +311,8 @@ class LibraryScreen extends StatelessWidget {
                                               overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontSize: 11,
+                                                fontFeatures:
+                                                    AureonColors.numericFeatures,
                                                 color: AureonColors.warmGrey,
                                               ),
                                             ),
@@ -889,33 +905,43 @@ class _BentoMiniAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color.withValues(alpha: 0.14),
-              border: Border.all(color: color.withValues(alpha: 0.35)),
-            ),
-            child: Icon(icon, size: 15, color: color),
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color.withValues(alpha: 0.14),
+                  border: Border.all(color: color.withValues(alpha: 0.35)),
+                ),
+                child: Icon(icon, size: 15, color: color),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AureonColors.ivoryText,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              color: AureonColors.ivoryText,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

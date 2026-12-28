@@ -350,4 +350,44 @@ class EpicService {
 
     return (displayName: null, accountId: null, games: <LibraryGame>[]);
   }
+
+  /// Verifies against authenticated Epic order history whether [title] or [offerId]
+  /// exists in the user's Epic Games account.
+  Future<AccountOwnershipStatus> verifyGameInAccount({
+    required String title,
+    String? offerId,
+    required Map<String, String> cookies,
+  }) async {
+    if (cookies.isEmpty) return AccountOwnershipStatus.unverifiable;
+
+    final fetched = await fetchOwnedGamesFromCookies(cookies);
+    if (fetched.games.isEmpty && fetched.accountId == null) {
+      return AccountOwnershipStatus.unverifiable;
+    }
+
+    final normTarget = _normalizeTitle(title);
+    for (final g in fetched.games) {
+      if (offerId != null &&
+          offerId.isNotEmpty &&
+          g.epicCatalogId == offerId) {
+        return AccountOwnershipStatus.confirmedOwned;
+      }
+      final gNorm = _normalizeTitle(g.title);
+      if (gNorm.isNotEmpty &&
+          (gNorm == normTarget ||
+              (normTarget.length >= 5 && gNorm.contains(normTarget)) ||
+              (gNorm.length >= 5 && normTarget.contains(gNorm)))) {
+        return AccountOwnershipStatus.confirmedOwned;
+      }
+    }
+
+    return fetched.games.isNotEmpty
+        ? AccountOwnershipStatus.confirmedMissing
+        : AccountOwnershipStatus.unverifiable;
+  }
+
+  static String _normalizeTitle(String raw) => raw
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim();
 }

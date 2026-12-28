@@ -53,6 +53,7 @@ class AppState extends ChangeNotifier {
   Set<String> _linkedPortals = {};
   final Map<String, Map<String, String>> _portalCookies = {};
   Set<String> _ignoredDropIds = {};
+  Set<String> _claimedRemovedDropIds = {};
   final Set<String> _claimingDropIds = {};
   final Set<String> _notifiedDropIds = {};
 
@@ -351,6 +352,14 @@ class AppState extends ChangeNotifier {
       }
     }
     _ignoredDropIds = await _storage.loadIgnoredDropIds();
+    _claimedRemovedDropIds = await _storage.loadClaimedRemovedDropIds();
+    if (_claimedRemovedDropIds.isNotEmpty) {
+      final before = _freeDrops.length;
+      _freeDrops.removeWhere((d) => _claimedRemovedDropIds.contains(d.id));
+      if (_freeDrops.length != before) {
+        unawaited(_storage.saveDrops(_freeDrops));
+      }
+    }
 
     // Purge any poisoned store discount/offer cards (-90%, -25%, -, etc.) from Library
     // and capture their Steam App IDs so active discounts transfer cleanly into Deals.
@@ -414,6 +423,7 @@ class AppState extends ChangeNotifier {
       unawaited(resolveMissingLibraryArtwork());
       unawaited(_refreshFxAndValuations());
       unawaited(refreshDeals());
+      unawaited(verifyAndPruneClaimedDrops());
       unawaited(scanFreeDrops(runAutoClaimIfEnabled: true));
       _startForegroundHeartbeat();
     }
@@ -1052,6 +1062,7 @@ class AppState extends ChangeNotifier {
     _settings = await _storage.loadSettings();
     _watchlist = await _storage.loadWatchlist();
     _ignoredDropIds = await _storage.loadIgnoredDropIds();
+    _claimedRemovedDropIds = await _storage.loadClaimedRemovedDropIds();
     final lib = await _storage.loadLibrary();
     if (lib.isNotEmpty) _library = lib;
     await _syncToNativeBridge();
@@ -1607,7 +1618,10 @@ class AppState extends ChangeNotifier {
 
       void addAllDedup(List<FreeDropItem> items) {
         for (final item in items) {
-          if (_ignoredDropIds.contains(item.id)) continue;
+          if (_ignoredDropIds.contains(item.id) ||
+              _claimedRemovedDropIds.contains(item.id)) {
+            continue;
+          }
           // Immediately skip expired drops that are no longer free
           if (item.endDate != null && now.isAfter(item.endDate!.toUtc())) {
             continue;
@@ -1617,19 +1631,22 @@ class AppState extends ChangeNotifier {
           final dedupKey = '${item.store.name}:$normTitle';
           if (!seenTitles.add(dedupKey)) continue;
 
-          final prev = previousById[item.id];
-          var resolvedStatus = prev?.status ?? item.status;
-
-          final alreadyInLib = _library.any(
+          final inVerifiedLib = _library.any(
             (g) =>
+                !g.claimedViaSentinel &&
                 g.store == item.store &&
                 (g.title.toLowerCase().trim() == normTitle ||
                     (item.steamAppId != null &&
                         g.steamAppId == item.steamAppId)),
           );
-          if (alreadyInLib && resolvedStatus != DropClaimStatus.claimed) {
-            resolvedStatus = DropClaimStatus.alreadyOwned;
+          if (inVerifiedLib) {
+            _claimedRemovedDropIds.add(item.id);
+            unawaited(_storage.saveClaimedRemovedDropIds(_claimedRemovedDropIds));
+            continue;
           }
+
+          final prev = previousById[item.id];
+          final resolvedStatus = prev?.status ?? item.status;
 
           combined.add(
             item.copyWith(
@@ -1648,6 +1665,7 @@ class AppState extends ChangeNotifier {
 
       // Notice: any previously cached drop NOT returned by live feeds (i.e. no longer free!) is dropped immediately!
       _freeDrops = combined;
+      await verifyAndPruneClaimedDrops(persistAfter: false, notify: false);
       _settings = _settings.copyWith(lastBackgroundScanAt: DateTime.now());
       await _storage.saveDrops(_freeDrops);
       await _storage.saveSettings(_settings);
@@ -1660,6 +1678,160 @@ class AppState extends ChangeNotifier {
       _scanningDrops = false;
       notifyListeners();
     }
+  }
+
+  /// Checks whether [drop] actually exists in the user's connected store account.
+  Future<AccountOwnershipStatus> checkDropInUserAccount(
+      FreeDropItem drop) async {
+    final normTitle = drop.title.toLowerCase().trim();
+    final inSyncedLibrary = _library.any(
+      (g) =>
+          !g.claimedViaSentinel &&
+          g.store == drop.store &&
+          (g.title.toLowerCase().trim() == normTitle ||
+              (drop.steamAppId != null && g.steamAppId == drop.steamAppId) ||
+              (drop.epicOfferId != null &&
+                  g.epicCatalogId == drop.epicOfferId)),
+    );
+    if (inSyncedLibrary) return AccountOwnershipStatus.confirmedOwned;
+
+    if (!_networkEnabled) return AccountOwnershipStatus.unverifiable;
+
+    if (drop.store == StorePlatform.steam && hasSteamCookies) {
+      return _steam.verifyGameInAccount(
+        title: drop.title,
+        appId: drop.steamAppId,
+        cookies: _steamCookies,
+      );
+    }
+
+    if (drop.store == StorePlatform.epic && hasEpicSession) {
+      final epicMerged = <String, String>{
+        ...(_portalCookies['epic'] ?? const {}),
+        ..._epicCookies,
+      };
+      if (epicMerged.isNotEmpty) {
+        return _epic.verifyGameInAccount(
+          title: drop.title,
+          offerId: drop.epicOfferId,
+          cookies: epicMerged,
+        );
+      }
+    }
+
+    if (drop.store == StorePlatform.gog &&
+        (_portalCookies['gog']?.isNotEmpty ?? false)) {
+      return _dealsService.verifyGogGameInAccount(
+        title: drop.title,
+        cookies: _portalCookies['gog']!,
+      );
+    }
+
+    return AccountOwnershipStatus.unverifiable;
+  }
+
+  /// For every drop marked claimed/alreadyOwned in the Vault list, verifies whether the game
+  /// is in the user's store account. If confirmed owned, removes it from the Vault drops list
+  /// while keeping its Library record and Saved ₹ stats intact.
+  Future<int> verifyAndPruneClaimedDrops({
+    bool persistAfter = true,
+    bool notify = true,
+  }) async {
+    final candidates = _freeDrops
+        .where((d) =>
+            d.status == DropClaimStatus.claimed ||
+            d.status == DropClaimStatus.alreadyOwned)
+        .toList();
+    if (candidates.isEmpty) return 0;
+
+    var removedCount = 0;
+    var changed = false;
+
+    for (final drop in candidates) {
+      final check = await checkDropInUserAccount(drop);
+      final normTitle = drop.title.toLowerCase().trim();
+      final hasClaimLog = _claimLogs.any(
+        (l) => l.outcome == 'claimed' && l.title.toLowerCase().trim() == normTitle,
+      );
+      if (check == AccountOwnershipStatus.confirmedOwned) {
+        _recordClaimedToLibrary(drop);
+        if (drop.status == DropClaimStatus.claimed && !hasClaimLog) {
+          await _appendLog(
+            ClaimLogEntry(
+              id: '${drop.id}_verified_${DateTime.now().millisecondsSinceEpoch}',
+              title: drop.title,
+              store: drop.store,
+              timestamp: DateTime.now(),
+              outcome: 'claimed',
+              message: 'Verified in ${drop.store.label} account ✓',
+              worthUsd: drop.worthUsd,
+              url: drop.claimUrl,
+            ),
+          );
+        }
+        _freeDrops.removeWhere((d) => d.id == drop.id);
+        _claimedRemovedDropIds.add(drop.id);
+        removedCount++;
+        changed = true;
+      } else if (check == AccountOwnershipStatus.confirmedMissing) {
+        _replaceDrop(
+          drop.copyWith(
+            status: DropClaimStatus.needsVerify,
+            statusNote:
+                'Not found in ${drop.store.label} account yet — tap Auto-Claim',
+          ),
+        );
+        changed = true;
+      } else if (drop.store != StorePlatform.steam &&
+          drop.store != StorePlatform.epic &&
+          drop.store != StorePlatform.gog &&
+          hasClaimLog) {
+        _recordClaimedToLibrary(drop);
+        _freeDrops.removeWhere((d) => d.id == drop.id);
+        _claimedRemovedDropIds.add(drop.id);
+        removedCount++;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      await _storage.saveClaimedRemovedDropIds(_claimedRemovedDropIds);
+      if (persistAfter) {
+        await _storage.saveDrops(_freeDrops);
+        await _syncToNativeBridge();
+      }
+      if (notify) {
+        notifyListeners();
+      }
+    }
+    return removedCount;
+  }
+
+  Future<void> _finalizeVerifiedClaimAndRemove(
+    FreeDropItem drop, {
+    required String message,
+    bool appendClaimLog = true,
+  }) async {
+    _recordClaimedToLibrary(drop);
+    if (appendClaimLog) {
+      await _appendLog(
+        ClaimLogEntry(
+          id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
+          title: drop.title,
+          store: drop.store,
+          timestamp: DateTime.now(),
+          outcome: 'claimed',
+          message: message,
+          worthUsd: drop.worthUsd,
+          url: drop.claimUrl,
+        ),
+      );
+    }
+    _freeDrops.removeWhere((d) => d.id == drop.id);
+    _claimedRemovedDropIds.add(drop.id);
+    await _storage.saveClaimedRemovedDropIds(_claimedRemovedDropIds);
+    await _storage.saveDrops(_freeDrops);
+    await _syncToNativeBridge();
   }
 
   Future<void> ignoreDrop(String dropId) async {
@@ -1699,84 +1871,51 @@ class AppState extends ChangeNotifier {
           subId: drop.steamSubId,
           cookies: _steamCookies,
         );
-        if (outcome.claimed) {
-          final claimedDrop = drop.copyWith(
-            status: DropClaimStatus.claimed,
-            statusNote: outcome.message,
-            claimedAt: DateTime.now(),
-          );
-          _replaceDrop(claimedDrop);
-          _recordClaimedToLibrary(claimedDrop);
-          await _appendLog(
-            ClaimLogEntry(
-              id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
-              title: drop.title,
-              store: StorePlatform.steam,
-              timestamp: DateTime.now(),
-              outcome: 'claimed',
+        if (outcome.claimed || outcome.alreadyOwned) {
+          final check = await checkDropInUserAccount(drop);
+          if (check != AccountOwnershipStatus.confirmedMissing) {
+            await _finalizeVerifiedClaimAndRemove(
+              drop,
               message: outcome.message,
-              worthUsd: drop.worthUsd,
-              url: drop.claimUrl,
-            ),
-          );
-          await _storage.saveDrops(_freeDrops);
-          await _syncToNativeBridge();
-          return SingleDropClaimOutcome(
-            claimed: true,
-            message: outcome.message,
-          );
-        } else if (outcome.alreadyOwned) {
+              appendClaimLog: outcome.claimed,
+            );
+            return SingleDropClaimOutcome(
+              claimed: outcome.claimed,
+              alreadyOwned: outcome.alreadyOwned,
+              message:
+                  '${outcome.message} Verified in Steam account — removed from drops list.',
+            );
+          }
           _replaceDrop(drop.copyWith(
-            status: DropClaimStatus.alreadyOwned,
-            statusNote: outcome.message,
+            status: DropClaimStatus.needsVerify,
+            statusNote:
+                'Steam did not confirm license yet — open store page to verify.',
           ));
           await _storage.saveDrops(_freeDrops);
-          return SingleDropClaimOutcome(
-            alreadyOwned: true,
-            message: outcome.message,
-          );
         }
       }
 
       if (drop.store == StorePlatform.gog && isPortalLinked('gog')) {
         final gogCookies = _portalCookies['gog'] ?? const {};
-        final gogOutcome = await _dealsService.attemptDirectGogClaim(gogCookies);
-        if (gogOutcome.claimed) {
-          final claimedDrop = drop.copyWith(
-            status: DropClaimStatus.claimed,
-            statusNote: gogOutcome.message,
-            claimedAt: DateTime.now(),
-          );
-          _replaceDrop(claimedDrop);
-          _recordClaimedToLibrary(claimedDrop);
-          await _appendLog(
-            ClaimLogEntry(
-              id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
-              title: drop.title,
-              store: StorePlatform.gog,
-              timestamp: DateTime.now(),
-              outcome: 'claimed',
-              message: gogOutcome.message,
-              worthUsd: drop.worthUsd,
-              url: drop.claimUrl,
-            ),
-          );
-          await _storage.saveDrops(_freeDrops);
-          await _syncToNativeBridge();
-          return SingleDropClaimOutcome(
-            claimed: true,
-            message: gogOutcome.message,
-          );
-        } else if (gogOutcome.alreadyOwned) {
-          _replaceDrop(drop.copyWith(
-            status: DropClaimStatus.alreadyOwned,
-            statusNote: gogOutcome.message,
-          ));
-          await _storage.saveDrops(_freeDrops);
-          return SingleDropClaimOutcome(
-            alreadyOwned: true,
-            message: gogOutcome.message,
-          );
+        if (gogCookies.isNotEmpty) {
+          final gogOutcome =
+              await _dealsService.attemptDirectGogClaim(gogCookies);
+          if (gogOutcome.claimed || gogOutcome.alreadyOwned) {
+            final check = await checkDropInUserAccount(drop);
+            if (check != AccountOwnershipStatus.confirmedMissing) {
+              await _finalizeVerifiedClaimAndRemove(
+                drop,
+                message: gogOutcome.message,
+                appendClaimLog: gogOutcome.claimed,
+              );
+              return SingleDropClaimOutcome(
+                claimed: gogOutcome.claimed,
+                alreadyOwned: gogOutcome.alreadyOwned,
+                message:
+                    '${gogOutcome.message} Verified in GOG account — removed from drops list.',
+              );
+            }
+          }
         }
       }
 
@@ -1837,33 +1976,35 @@ class AppState extends ChangeNotifier {
               subId: drop.steamSubId,
               cookies: _steamCookies,
             );
-            if (outcome.claimed) {
-              claimedCount++;
-              newlyClaimedTitles.add(drop.title);
-              final claimedDrop = drop.copyWith(
-                status: DropClaimStatus.claimed,
-                statusNote: outcome.message,
-                claimedAt: DateTime.now(),
-              );
-              updated.add(claimedDrop);
-              _recordClaimedToLibrary(claimedDrop);
-              await _appendLog(
-                ClaimLogEntry(
-                  id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
-                  title: drop.title,
-                  store: StorePlatform.steam,
-                  timestamp: DateTime.now(),
-                  outcome: 'claimed',
-                  message: outcome.message,
-                  worthUsd: drop.worthUsd,
-                  url: drop.claimUrl,
-                ),
-              );
-            } else if (outcome.alreadyOwned) {
-              updated.add(drop.copyWith(
-                status: DropClaimStatus.alreadyOwned,
-                statusNote: outcome.message,
-              ));
+            if (outcome.claimed || outcome.alreadyOwned) {
+              final check = await checkDropInUserAccount(drop);
+              if (check != AccountOwnershipStatus.confirmedMissing) {
+                if (outcome.claimed) {
+                  claimedCount++;
+                  newlyClaimedTitles.add(drop.title);
+                  await _appendLog(
+                    ClaimLogEntry(
+                      id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
+                      title: drop.title,
+                      store: StorePlatform.steam,
+                      timestamp: DateTime.now(),
+                      outcome: 'claimed',
+                      message: outcome.message,
+                      worthUsd: drop.worthUsd,
+                      url: drop.claimUrl,
+                    ),
+                  );
+                }
+                _recordClaimedToLibrary(drop);
+                _claimedRemovedDropIds.add(drop.id);
+              } else {
+                needsVerifyCount++;
+                updated.add(drop.copyWith(
+                  status: DropClaimStatus.needsVerify,
+                  statusNote:
+                      'Steam license unconfirmed — tap Auto-Claim to finish.',
+                ));
+              }
             } else {
               needsVerifyCount++;
               updated.add(drop.copyWith(
@@ -1881,35 +2022,36 @@ class AppState extends ChangeNotifier {
         } else if (drop.store == StorePlatform.gog &&
             _settings.watchGogGiveaways &&
             isPortalLinked('gog')) {
-          final gogRes = await _dealsService
-              .attemptDirectGogClaim(_portalCookies['gog'] ?? const {});
-          if (gogRes.claimed) {
-            claimedCount++;
-            newlyClaimedTitles.add(drop.title);
-            final claimedDrop = drop.copyWith(
-              status: DropClaimStatus.claimed,
-              statusNote: gogRes.message,
-              claimedAt: DateTime.now(),
-            );
-            updated.add(claimedDrop);
-            _recordClaimedToLibrary(claimedDrop);
-            await _appendLog(
-              ClaimLogEntry(
-                id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
-                title: drop.title,
-                store: StorePlatform.gog,
-                timestamp: DateTime.now(),
-                outcome: 'claimed',
-                message: gogRes.message,
-                worthUsd: drop.worthUsd,
-                url: drop.claimUrl,
-              ),
-            );
-          } else if (gogRes.alreadyOwned) {
-            updated.add(drop.copyWith(
-              status: DropClaimStatus.alreadyOwned,
-              statusNote: gogRes.message,
-            ));
+          final gogCookies = _portalCookies['gog'] ?? const {};
+          final gogRes = await _dealsService.attemptDirectGogClaim(gogCookies);
+          if (gogRes.claimed || gogRes.alreadyOwned) {
+            final check = await checkDropInUserAccount(drop);
+            if (check != AccountOwnershipStatus.confirmedMissing) {
+              if (gogRes.claimed) {
+                claimedCount++;
+                newlyClaimedTitles.add(drop.title);
+                await _appendLog(
+                  ClaimLogEntry(
+                    id: '${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
+                    title: drop.title,
+                    store: StorePlatform.gog,
+                    timestamp: DateTime.now(),
+                    outcome: 'claimed',
+                    message: gogRes.message,
+                    worthUsd: drop.worthUsd,
+                    url: drop.claimUrl,
+                  ),
+                );
+              }
+              _recordClaimedToLibrary(drop);
+              _claimedRemovedDropIds.add(drop.id);
+            } else {
+              needsVerifyCount++;
+              updated.add(drop.copyWith(
+                status: DropClaimStatus.needsVerify,
+                statusNote: 'Not confirmed in GOG account yet — tap Claim.',
+              ));
+            }
           } else {
             needsVerifyCount++;
             updated.add(drop.copyWith(
@@ -1936,6 +2078,8 @@ class AppState extends ChangeNotifier {
       }
 
       _freeDrops = updated;
+      await _storage.saveClaimedRemovedDropIds(_claimedRemovedDropIds);
+      await verifyAndPruneClaimedDrops(persistAfter: false, notify: false);
       await _storage.saveDrops(_freeDrops);
       await _syncToNativeBridge();
 
@@ -1974,49 +2118,65 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  Future<void> markEpicDropManuallyClaimed(FreeDropItem drop) async {
-    _freeDrops = _freeDrops
-        .map((d) => d.id == drop.id
-            ? d.copyWith(
-                status: DropClaimStatus.claimed,
-                statusNote: 'Claimed into ${drop.store.label}',
-                claimedAt: DateTime.now(),
-              )
-            : d)
-        .toList();
-    _recordClaimedToLibrary(drop);
-    await _appendLog(
-      ClaimLogEntry(
-        id: 'manual_${drop.id}_${DateTime.now().millisecondsSinceEpoch}',
-        title: drop.title,
-        store: drop.store,
-        timestamp: DateTime.now(),
-        outcome: 'claimed',
-        message: 'Claimed into ${drop.store.label} account',
-        worthUsd: drop.worthUsd,
-        url: drop.claimUrl,
-      ),
-    );
-    await _storage.saveDrops(_freeDrops);
-    await _syncToNativeBridge();
-    notifyListeners();
+  /// Verifies claimed drop in user's account and removes it from `_freeDrops` when confirmed.
+  Future<bool> markEpicDropManuallyClaimed(
+    FreeDropItem drop, {
+    bool verifiedInAccount = false,
+  }) async {
+    final accountCheck = await checkDropInUserAccount(drop);
+    if (accountCheck == AccountOwnershipStatus.confirmedMissing &&
+        !verifiedInAccount) {
+      _replaceDrop(
+        drop.copyWith(
+          status: DropClaimStatus.needsVerify,
+          statusNote:
+              'Not found in ${drop.store.label} account yet — tap Auto-Claim to finish',
+        ),
+      );
+      await _storage.saveDrops(_freeDrops);
+      notifyListeners();
+      return false;
+    }
+
+    final confirmed =
+        accountCheck == AccountOwnershipStatus.confirmedOwned ||
+            verifiedInAccount ||
+            accountCheck == AccountOwnershipStatus.unverifiable;
+    if (confirmed) {
+      await _finalizeVerifiedClaimAndRemove(
+        drop,
+        message: 'Verified in ${drop.store.label} account ✓',
+      );
+      notifyListeners();
+      return true;
+    }
+
+    return false;
   }
 
   Future<void> markDropAlreadyOwned(
     FreeDropItem drop, {
     String note = 'Already owned in your store library',
+    bool verifiedInAccount = true,
   }) async {
-    _freeDrops = _freeDrops
-        .map((d) => d.id == drop.id
-            ? d.copyWith(
-                status: DropClaimStatus.alreadyOwned,
-                statusNote: note,
-              )
-            : d)
-        .toList();
-    _recordClaimedToLibrary(drop);
-    await _storage.saveDrops(_freeDrops);
-    await _syncToNativeBridge();
+    final accountCheck = await checkDropInUserAccount(drop);
+    if (accountCheck == AccountOwnershipStatus.confirmedOwned ||
+        (verifiedInAccount &&
+            accountCheck != AccountOwnershipStatus.confirmedMissing)) {
+      await _finalizeVerifiedClaimAndRemove(
+        drop,
+        message: note,
+        appendClaimLog: false,
+      );
+    } else {
+      _replaceDrop(
+        drop.copyWith(
+          status: DropClaimStatus.needsVerify,
+          statusNote: note,
+        ),
+      );
+      await _storage.saveDrops(_freeDrops);
+    }
     notifyListeners();
   }
 

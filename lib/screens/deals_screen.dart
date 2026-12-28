@@ -66,7 +66,7 @@ class _DealsScreenState extends State<DealsScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(22, 6, 22, 0),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -87,20 +87,22 @@ class _DealsScreenState extends State<DealsScreen> {
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
+                            horizontal: 9, vertical: 3),
                         decoration: BoxDecoration(
-                          color: Colors.amberAccent.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
+                          color: AureonColors.champagne.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(9),
                           border: Border.all(
-                            color: Colors.amberAccent.withValues(alpha: 0.28),
+                            color: AureonColors.borderChampagne,
+                            width: 0.85,
                           ),
                         ),
                         child: Text(
                           '\$1 = ₹${CurrencyFormatter.inrPerUsd.toStringAsFixed(1)}',
                           style: const TextStyle(
-                            color: Colors.amberAccent,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
+                            color: AureonColors.champagne,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: AureonColors.numericFeatures,
                           ),
                         ),
                       ),
@@ -124,13 +126,16 @@ class _DealsScreenState extends State<DealsScreen> {
                                     fontFamily: 'Outfit',
                                     fontSize: 18,
                                     fontWeight: FontWeight.w600,
+                                    fontFeatures: AureonColors.numericFeatures,
                                     color: AureonColors.champagneLight,
                                   ),
                                 ),
                                 const Text(
                                   'Live Deals',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 11,
                                     color: AureonColors.warmGrey,
                                   ),
                                 ),
@@ -156,13 +161,16 @@ class _DealsScreenState extends State<DealsScreen> {
                                     fontFamily: 'Outfit',
                                     fontSize: 18,
                                     fontWeight: FontWeight.w600,
+                                    fontFeatures: AureonColors.numericFeatures,
                                     color: AureonColors.emeraldClaim,
                                   ),
                                 ),
                                 const Text(
                                   'Peak Cut',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 11,
                                     color: AureonColors.warmGrey,
                                   ),
                                 ),
@@ -187,13 +195,16 @@ class _DealsScreenState extends State<DealsScreen> {
                                     fontFamily: 'Outfit',
                                     fontSize: 18,
                                     fontWeight: FontWeight.w600,
+                                    fontFeatures: AureonColors.numericFeatures,
                                     color: AureonColors.champagne,
                                   ),
                                 ),
                                 const Text(
                                   'Under ₹199',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 11,
                                     color: AureonColors.warmGrey,
                                   ),
                                 ),
@@ -302,6 +313,20 @@ class _DealsScreenState extends State<DealsScreen> {
                           onTap: () => widget.appState
                               .setDealTier(DealTierFilter.allDiscounts),
                         ),
+                        if (_searchCtrl.text.isNotEmpty ||
+                            widget.appState.selectedDealStoreId != 'all') ...[
+                          const SizedBox(width: 8),
+                          GlossyFilterPill(
+                            label: 'Clear Filters',
+                            selected: false,
+                            icon: Icons.filter_alt_off_rounded,
+                            onTap: () {
+                              _searchCtrl.clear();
+                              _onSearchChanged('');
+                              widget.appState.setDealStore('all');
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -314,38 +339,51 @@ class _DealsScreenState extends State<DealsScreen> {
                             .map(
                               (s) => Padding(
                                 padding: const EdgeInsets.only(right: 8),
-                                child: GestureDetector(
-                                  onTap: () => widget.appState.setDealStore(s.id),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(18),
-                                      color: widget.appState.selectedDealStoreId ==
-                                              s.id
-                                          ? AureonColors.champagne
-                                              .withValues(alpha: 0.16)
-                                          : AureonColors.obsidianElevated,
-                                      border: Border.all(
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(18),
+                                    focusColor: AureonColors.champagne
+                                        .withValues(alpha: 0.24),
+                                    onTap: () =>
+                                        widget.appState.setDealStore(s.id),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(18),
                                         color: widget.appState
                                                     .selectedDealStoreId ==
                                                 s.id
                                             ? AureonColors.champagne
-                                            : AureonColors.borderSubtle,
-                                        width: 0.8,
+                                                .withValues(alpha: 0.16)
+                                            : AureonColors.obsidianElevated,
+                                        border: Border.all(
+                                          color: widget.appState
+                                                      .selectedDealStoreId ==
+                                                  s.id
+                                              ? AureonColors.champagne
+                                              : AureonColors.borderSubtle,
+                                          width: 0.8,
+                                        ),
                                       ),
-                                    ),
-                                    child: Text(
-                                      s.label,
-                                      style: TextStyle(
-                                        fontFamily: 'PlusJakartaSans',
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: widget.appState
-                                                    .selectedDealStoreId ==
-                                                s.id
-                                            ? AureonColors.champagne
-                                            : AureonColors.warmGrey,
+                                      child: Text(
+                                        s.label,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'PlusJakartaSans',
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w500,
+                                          fontFeatures:
+                                              AureonColors.numericFeatures,
+                                          color: widget.appState
+                                                      .selectedDealStoreId ==
+                                                  s.id
+                                              ? AureonColors.champagne
+                                              : AureonColors.warmGrey,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -612,19 +650,23 @@ class _DealListRow extends StatelessWidget {
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          color: Colors.white.withValues(alpha: 0.06),
-                        ),
-                        child: Text(
-                          deal.storeName,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: AureonColors.champagne,
-                            fontWeight: FontWeight.w500,
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
+                            color: AureonColors.champagne.withValues(alpha: 0.12),
+                          ),
+                          child: Text(
+                            deal.storeName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AureonColors.champagne,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
@@ -634,6 +676,7 @@ class _DealListRow extends StatelessWidget {
                           '${deal.steamRatingPercent}% ★',
                           style: const TextStyle(
                             fontSize: 11,
+                            fontFeatures: AureonColors.numericFeatures,
                             color: AureonColors.warmGrey,
                           ),
                         ),
@@ -670,9 +713,12 @@ class _DealListRow extends StatelessWidget {
                   ),
                   child: Text(
                     '-${deal.savingsPercent}%',
+                    maxLines: 1,
+                    softWrap: false,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
+                      fontFeatures: AureonColors.numericFeatures,
                       color: deal.isFree
                           ? AureonColors.emeraldClaim
                           : AureonColors.champagne,
@@ -680,37 +726,59 @@ class _DealListRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 5),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (deal.normalPrice > deal.salePrice)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: Text(
-                          deal.normalPriceFormatted,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            decoration: TextDecoration.lineThrough,
-                            color: AureonColors.mutedSlate,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 118),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (deal.normalPrice > deal.salePrice)
+                        Flexible(
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 5),
+                            child: Text(
+                              deal.normalPriceFormatted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                decoration: TextDecoration.lineThrough,
+                                fontFeatures: AureonColors.numericFeatures,
+                                color: AureonColors.mutedSlate,
+                              ),
+                            ),
+                          ),
+                        ),
+                      Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          focusColor:
+                              AureonColors.champagne.withValues(alpha: 0.24),
+                          onTap: () => launchUrl(Uri.parse(deal.dealUrl),
+                              mode: LaunchMode.externalApplication),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 2, vertical: 1),
+                            child: Text(
+                              deal.salePriceFormatted,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'Outfit',
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                                fontFeatures: AureonColors.numericFeatures,
+                                color: deal.isFree
+                                    ? AureonColors.emeraldClaim
+                                    : AureonColors.champagneLight,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    GestureDetector(
-                      onTap: () => launchUrl(Uri.parse(deal.dealUrl),
-                          mode: LaunchMode.externalApplication),
-                      child: Text(
-                        deal.salePriceFormatted,
-                        style: TextStyle(
-                          fontFamily: 'Outfit',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: deal.isFree
-                              ? AureonColors.emeraldClaim
-                              : AureonColors.champagneLight,
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),

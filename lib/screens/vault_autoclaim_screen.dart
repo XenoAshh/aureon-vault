@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/game_models.dart';
 import '../services/app_state.dart';
 import '../services/currency_formatter.dart';
@@ -70,8 +71,9 @@ class VaultAutoClaimScreen extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      barrierColor: AureonColors.shadowWarmDeep.withValues(alpha: 0.78),
       builder: (sheetCtx) => Container(
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 26),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 26),
         decoration: const BoxDecoration(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           gradient: LinearGradient(
@@ -105,6 +107,8 @@ class VaultAutoClaimScreen extends StatelessWidget {
                   Expanded(
                     child: Text(
                       '${site.name} — Logged In',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontFamily: 'Outfit',
                         fontSize: 18,
@@ -121,7 +125,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                'Session cookies are stored securely so you stay signed in across app restarts and v1.2.0+ updates.',
+                'Session cookies stay encrypted locally across app restarts and updates.',
                 style: TextStyle(fontSize: 12, color: AureonColors.warmGrey),
               ),
               const SizedBox(height: 16),
@@ -140,6 +144,18 @@ class VaultAutoClaimScreen extends StatelessWidget {
                         site,
                         mode: WebViewFlowMode.portalLogin,
                         openGiveawaysFirst: true,
+                      );
+                    },
+                  ),
+                  GlossyFilterPill(
+                    label: 'External Browser',
+                    selected: false,
+                    icon: Icons.public_rounded,
+                    onTap: () async {
+                      Navigator.of(sheetCtx).pop();
+                      await launchUrl(
+                        Uri.parse(site.loginUrl),
+                        mode: LaunchMode.externalApplication,
                       );
                     },
                   ),
@@ -277,9 +293,12 @@ class VaultAutoClaimScreen extends StatelessWidget {
     return RefreshIndicator(
       color: AureonColors.champagne,
       backgroundColor: AureonColors.obsidianElevated,
-      onRefresh: () => appState.scanFreeDrops(runAutoClaimIfEnabled: true),
+      onRefresh: () async {
+        await appState.verifyAndPruneClaimedDrops();
+        await appState.scanFreeDrops(runAutoClaimIfEnabled: true);
+      },
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(22, 6, 22, 120),
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 120),
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -295,7 +314,9 @@ class VaultAutoClaimScreen extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       '${appState.claimedGamesCount} claimed • ${appState.activeClaimableCount} live free games',
-                      style: Theme.of(context).textTheme.bodyMedium,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontFeatures: AureonColors.numericFeatures,
+                          ),
                     ),
                   ],
                 ),
@@ -304,8 +325,10 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 label: appState.scanningDrops ? 'Updating...' : 'Live Sync',
                 selected: false,
                 icon: Icons.radar_rounded,
-                onTap: () =>
-                    appState.scanFreeDrops(runAutoClaimIfEnabled: true),
+                onTap: () async {
+                  await appState.verifyAndPruneClaimedDrops();
+                  await appState.scanFreeDrops(runAutoClaimIfEnabled: true);
+                },
               ),
             ],
           ),
@@ -317,7 +340,8 @@ class VaultAutoClaimScreen extends StatelessWidget {
               Expanded(
                 child: BentoGlassTile(
                   borderRadius: 20,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                   child: _StatBadge(
                     value: '${appState.claimedGamesCount}',
                     label: 'Games Claimed',
@@ -330,7 +354,8 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 child: BentoGlassTile(
                   highlight: true,
                   borderRadius: 20,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                   child: _StatBadge(
                     value: '${activeDrops.length}',
                     label: 'Live Free',
@@ -342,7 +367,8 @@ class VaultAutoClaimScreen extends StatelessWidget {
               Expanded(
                 child: BentoGlassTile(
                   borderRadius: 20,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                   child: _StatBadge(
                     value: CurrencyFormatter.formatInr(appState.totalSavedInr),
                     label: 'Total Saved',
@@ -354,69 +380,69 @@ class VaultAutoClaimScreen extends StatelessWidget {
           ),
           if (eligibleQueue.isNotEmpty) ...[
             const SizedBox(height: 12),
-            GestureDetector(
+            BentoGlassTile(
+              highlight: true,
+              borderRadius: 20,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               onTap: () => _launchAutoClaimRunner(
                 context,
                 queue: eligibleQueue,
               ),
-              child: BentoGlassTile(
-                highlight: true,
-                borderRadius: 20,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color:
-                            AureonColors.emeraldClaim.withValues(alpha: 0.16),
-                        border: Border.all(
-                          color: AureonColors.emeraldClaim,
-                          width: 0.9,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.bolt_rounded,
-                        size: 19,
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AureonColors.emeraldClaim.withValues(alpha: 0.16),
+                      border: Border.all(
                         color: AureonColors.emeraldClaim,
+                        width: 0.9,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Auto-Claim All (${eligibleQueue.length} Free Games)',
-                            style: const TextStyle(
-                              fontFamily: 'Outfit',
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: AureonColors.ivoryText,
-                            ),
-                          ),
-                          Text(
-                            'Automatically claims every listed game one by one • Worth $queueValueInrFormatted',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: AureonColors.warmGrey,
-                            ),
-                          ),
-                        ],
-                      ),
+                    child: const Icon(
+                      Icons.bolt_rounded,
+                      size: 19,
+                      color: AureonColors.emeraldClaim,
                     ),
-                    const Icon(
-                      Icons.arrow_forward_ios_rounded,
-                      size: 15,
-                      color: AureonColors.champagne,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Auto-Claim All (${eligibleQueue.length} Free Games)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Outfit',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            fontFeatures: AureonColors.numericFeatures,
+                            color: AureonColors.ivoryText,
+                          ),
+                        ),
+                        Text(
+                          'Claim before expiry • Worth $queueValueInrFormatted',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontFeatures: AureonColors.numericFeatures,
+                            color: AureonColors.warmGrey,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 15,
+                    color: AureonColors.champagne,
+                  ),
+                ],
               ),
             ),
           ],
@@ -426,50 +452,63 @@ class VaultAutoClaimScreen extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Claim Website Logins',
-                style: TextStyle(
-                  fontFamily: 'Outfit',
-                  fontSize: 16,
-                  color: AureonColors.champagneLight,
+              const Expanded(
+                child: Text(
+                  'Claim Website Logins',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 16,
+                    color: AureonColors.champagneLight,
+                  ),
                 ),
               ),
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () async {
-                  final count = await appState.verifyAllPortalSessions();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          '$count/${ClaimPortalSite.allPortals.length} website sessions verified ✓',
+              const SizedBox(width: 8),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+                  onTap: () async {
+                    final count = await appState.verifyAllPortalSessions();
+                    await appState.verifyAndPruneClaimedDrops();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '$count/${ClaimPortalSite.allPortals.length} sessions verified & claimed drops synced ✓',
+                          ),
                         ),
+                      );
+                    }
+                  },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color: appState.linkedPortalCount > 0
+                          ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
+                          : AureonColors.obsidianElevated,
+                      border: Border.all(
+                        color: appState.linkedPortalCount > 0
+                            ? AureonColors.emeraldClaim.withValues(alpha: 0.45)
+                            : AureonColors.borderSubtle,
                       ),
-                    );
-                  }
-                },
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    color: appState.linkedPortalCount > 0
-                        ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
-                        : AureonColors.obsidianElevated,
-                    border: Border.all(
-                      color: appState.linkedPortalCount > 0
-                          ? AureonColors.emeraldClaim.withValues(alpha: 0.45)
-                          : AureonColors.borderSubtle,
                     ),
-                  ),
-                  child: Text(
-                    '${appState.linkedPortalCount}/${ClaimPortalSite.allPortals.length} saved ✓',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: appState.linkedPortalCount > 0
-                          ? AureonColors.emeraldClaim
-                          : AureonColors.warmGrey,
+                    child: Text(
+                      '${appState.linkedPortalCount}/${ClaimPortalSite.allPortals.length} saved ✓',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: AureonColors.numericFeatures,
+                        color: appState.linkedPortalCount > 0
+                            ? AureonColors.emeraldClaim
+                            : AureonColors.warmGrey,
+                      ),
                     ),
                   ),
                 ),
@@ -484,59 +523,69 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 final linked = appState.isPortalLinked(site.id);
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    onTap: () => _onPortalChipTap(context, site, linked),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(18),
-                        color: linked
-                            ? AureonColors.emeraldClaim.withValues(alpha: 0.16)
-                            : AureonColors.obsidianElevated,
-                        border: Border.all(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      focusColor:
+                          AureonColors.champagne.withValues(alpha: 0.24),
+                      onTap: () => _onPortalChipTap(context, site, linked),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
                           color: linked
                               ? AureonColors.emeraldClaim
-                              : AureonColors.borderSubtle,
-                          width: linked ? 1.1 : 0.85,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (linked)
-                            Container(
-                              width: 17,
-                              height: 17,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AureonColors.emeraldClaim,
-                              ),
-                              child: const Icon(
-                                Icons.check_rounded,
-                                size: 12,
-                                color: AureonColors.obsidianDeep,
-                              ),
-                            )
-                          else
-                            const Icon(
-                              Icons.login_rounded,
-                              size: 14,
-                              color: AureonColors.champagne,
-                            ),
-                          const SizedBox(width: 7),
-                          Text(
-                            site.name,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight:
-                                  linked ? FontWeight.w600 : FontWeight.w500,
-                              color: linked
-                                  ? AureonColors.emeraldClaim
-                                  : AureonColors.ivoryText,
-                            ),
+                                  .withValues(alpha: 0.16)
+                              : AureonColors.obsidianElevated,
+                          border: Border.all(
+                            color: linked
+                                ? AureonColors.emeraldClaim
+                                : AureonColors.borderSubtle,
+                            width: linked ? 1.1 : 0.85,
                           ),
-                        ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (linked)
+                              Container(
+                                width: 17,
+                                height: 17,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AureonColors.emeraldClaim,
+                                ),
+                                child: const Icon(
+                                  Icons.check_rounded,
+                                  size: 12,
+                                  color: AureonColors.obsidianDeep,
+                                ),
+                              )
+                            else
+                              const Icon(
+                                Icons.login_rounded,
+                                size: 14,
+                                color: AureonColors.champagne,
+                              ),
+                            const SizedBox(width: 7),
+                            Text(
+                              site.name,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight:
+                                    linked ? FontWeight.w600 : FontWeight.w500,
+                                color: linked
+                                    ? AureonColors.emeraldClaim
+                                    : AureonColors.ivoryText,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -548,7 +597,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
 
           // Background Auto-Claim Sentinel Control Panel
           GlossyGlassCard(
-            borderRadius: 26,
+            borderRadius: 24,
             highlight: appState.sentinelRunning,
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -572,6 +621,8 @@ class VaultAutoClaimScreen extends StatelessWidget {
                         appState.sentinelRunning
                             ? 'Auto-Claim Sentinel • Active'
                             : 'Auto-Claim Sentinel • Paused',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Outfit',
                           fontSize: 16,
@@ -592,9 +643,10 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 Text(
                   appState.settings.lastBackgroundScanAt != null
                       ? 'Updated ${DateFormat('h:mm a').format(appState.settings.lastBackgroundScanAt!.toLocal())} • Checks every ${appState.settings.checkIntervalLabel}'
-                      : 'Checks Steam & Epic every ${appState.settings.checkIntervalLabel} & drops ended promos.',
+                      : 'Checks Steam & Epic every ${appState.settings.checkIntervalLabel} & removes verified claims.',
                   style: const TextStyle(
                     fontSize: 12,
+                    fontFeatures: AureonColors.numericFeatures,
                     color: AureonColors.warmGrey,
                   ),
                 ),
@@ -633,7 +685,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
                     ),
                     _StatusChip(
                       label: appState.settings.stealthBackground
-                          ? 'No 24/7 Bar Icon ✓'
+                          ? 'Stealth Guard'
                           : 'Pinned Bar Guard',
                       ok: appState.settings.stealthBackground,
                       onTap: () => appState.updateSettings(
@@ -669,20 +721,34 @@ class VaultAutoClaimScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          if (appState.ignoredDropCount > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                GlossyFilterPill(
+                  label: 'Restore Hidden (${appState.ignoredDropCount})',
+                  selected: false,
+                  icon: Icons.visibility_outlined,
+                  onTap: appState.restoreIgnoredDrops,
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
 
           if (activeDrops.isEmpty && !appState.scanningDrops)
             GlossyGlassCard(
-              padding: const EdgeInsets.all(22),
-              child: const Text(
-                'No eligible full free games live right now (starter packs, DLCs, and AI/comic games are filtered out). Pull down anytime to check Steam & Epic.',
-                style: TextStyle(color: AureonColors.warmGrey),
+              borderRadius: 24,
+              padding: const EdgeInsets.fromLTRB(26, 20, 22, 20),
+              child: const HangingQuoteText(
+                text:
+                    'No unclaimed free games are live right now. Games verified in your accounts move to Library & Log automatically, while packs and AI slop stay filtered.',
               ),
             )
           else
             ...activeDrops.map(
               (drop) => Padding(
-                padding: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: _VaultDropItemRow(
                   drop: drop,
                   claiming: appState.isClaimingDrop(drop.id),
@@ -722,7 +788,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
               (u) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: GlossyGlassCard(
-                  borderRadius: 24,
+                  borderRadius: 22,
                   padding: const EdgeInsets.all(12),
                   onTap: () => GameDetailSheet.open(
                     context,
@@ -732,11 +798,12 @@ class VaultAutoClaimScreen extends StatelessWidget {
                   child: Row(
                     children: [
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(14),
                         child: AureonArtwork(
                           url: u.imageUrl,
-                          width: 54,
+                          width: 56,
                           height: 68,
+                          fit: BoxFit.cover,
                           fallbackLabel: u.title,
                         ),
                       ),
@@ -760,8 +827,11 @@ class VaultAutoClaimScreen extends StatelessWidget {
                               u.startDate != null
                                   ? 'Unlocks ${DateFormat('MMM d • h:mm a').format(u.startDate!.toLocal())}'
                                   : 'Scheduled free drop',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 12,
+                                fontFeatures: AureonColors.numericFeatures,
                                 color: AureonColors.champagne,
                               ),
                             ),
@@ -779,38 +849,49 @@ class VaultAutoClaimScreen extends StatelessWidget {
 
           const SizedBox(height: 14),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Queue Value Free',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: AureonColors.warmGrey,
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Queue Value Free',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: AureonColors.warmGrey,
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      '+ Auto-Sentinel',
-                      style: TextStyle(
-                        fontSize: 13,
+                      SizedBox(height: 2),
+                      Text(
+                        '+ Auto-Sentinel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AureonColors.champagne,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      queueValueInrFormatted,
+                      style: const TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 38,
+                        fontWeight: FontWeight.w400,
+                        fontFeatures: AureonColors.numericFeatures,
                         color: AureonColors.champagne,
                       ),
                     ),
-                  ],
-                ),
-                const Spacer(),
-                Text(
-                  queueValueInrFormatted,
-                  style: const TextStyle(
-                    fontFamily: 'Outfit',
-                    fontSize: 38,
-                    fontWeight: FontWeight.w400,
-                    color: AureonColors.champagne,
                   ),
                 ),
               ],
@@ -849,13 +930,22 @@ class VaultAutoClaimScreen extends StatelessWidget {
                     color: AureonColors.champagneLight,
                   ),
                 ),
-                GestureDetector(
-                  onTap: appState.clearClaimLogs,
-                  child: const Text(
-                    'Clear',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: AureonColors.warmGrey,
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+                    onTap: appState.clearClaimLogs,
+                    child: const Padding(
+                      padding:
+                          EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      child: Text(
+                        'Clear',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AureonColors.warmGrey,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -943,6 +1033,7 @@ class _StatBadge extends StatelessWidget {
               fontFamily: 'Outfit',
               fontSize: 20,
               fontWeight: FontWeight.w500,
+              fontFeatures: AureonColors.numericFeatures,
               color: color,
             ),
           ),
@@ -953,7 +1044,7 @@ class _StatBadge extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
-            fontSize: 11,
+            fontSize: 11.5,
             color: AureonColors.warmGrey,
           ),
         ),
@@ -984,24 +1075,29 @@ class _VaultDropItemRow extends StatelessWidget {
     final isClaimed = drop.status == DropClaimStatus.claimed ||
         drop.status == DropClaimStatus.alreadyOwned;
     final needsVerify = drop.status == DropClaimStatus.needsVerify;
+    final primaryImage =
+        drop.wideImageUrl.isNotEmpty ? drop.wideImageUrl : drop.imageUrl;
 
-    return GestureDetector(
+    return GlossyGlassCard(
+      borderRadius: 22,
+      highlight: !isClaimed,
+      padding: const EdgeInsets.all(12),
       onTap: onTap,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          GlossyGlassCard(
-            width: 82,
-            height: 112,
-            borderRadius: 18,
-            highlight: !isClaimed,
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
             child: AureonArtwork(
-              url: drop.imageUrl,
-              fallbackUrls: [drop.wideImageUrl],
+              url: primaryImage,
+              fallbackUrls: [drop.imageUrl, drop.wideImageUrl],
+              width: 102,
+              height: 66,
               fit: BoxFit.cover,
               fallbackLabel: drop.title,
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1015,7 +1111,8 @@ class _VaultDropItemRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Outfit',
-                          fontSize: 16,
+                          fontSize: 15.5,
+                          height: 1.2,
                           color: AureonColors.ivoryText,
                         ),
                       ),
@@ -1029,16 +1126,25 @@ class _VaultDropItemRow extends StatelessWidget {
                       icon: const Icon(Icons.close_rounded,
                           size: 16, color: AureonColors.mutedSlate),
                     ),
-                    GestureDetector(
-                      onTap: onToggleQueue,
-                      child: Icon(
-                        drop.selectedForQueue
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 20,
-                        color: drop.selectedForQueue
-                            ? AureonColors.champagne
-                            : AureonColors.mutedSlate,
+                    Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        focusColor:
+                            AureonColors.champagne.withValues(alpha: 0.24),
+                        onTap: onToggleQueue,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(
+                            drop.selectedForQueue
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            size: 20,
+                            color: drop.selectedForQueue
+                                ? AureonColors.champagne
+                                : AureonColors.mutedSlate,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -1050,57 +1156,89 @@ class _VaultDropItemRow extends StatelessWidget {
                       drop.worthInrFormatted,
                       style: const TextStyle(
                         fontFamily: 'Outfit',
-                        fontSize: 18,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: AureonColors.numericFeatures,
                         color: AureonColors.champagne,
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      '-> FREE • ${drop.store.shortTag}',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AureonColors.emeraldClaim,
-                        fontWeight: FontWeight.w600,
+                    Flexible(
+                      child: Text(
+                        '→ FREE · ${drop.store.shortTag}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AureonColors.emeraldClaim,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
                 ),
+                if (drop.statusNote.trim().isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    drop.statusNote.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AureonColors.warmGrey,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    GestureDetector(
-                      onTap: (isClaimed || claiming) ? null : onQuickOpenClaim,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          color: isClaimed
-                              ? AureonColors.emeraldClaim.withValues(alpha: 0.14)
-                              : AureonColors.obsidianElevated,
-                          border: Border.all(
+                    Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        focusColor:
+                            AureonColors.champagne.withValues(alpha: 0.24),
+                        onTap:
+                            (isClaimed || claiming) ? null : onQuickOpenClaim,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
                             color: isClaimed
                                 ? AureonColors.emeraldClaim
-                                : (needsVerify
-                                    ? AureonColors.champagne
-                                    : AureonColors.borderSubtle),
-                            width: 0.85,
+                                    .withValues(alpha: 0.14)
+                                : AureonColors.obsidianElevated,
+                            border: Border.all(
+                              color: isClaimed
+                                  ? AureonColors.emeraldClaim
+                                  : (needsVerify
+                                      ? AureonColors.champagne
+                                      : AureonColors.borderSubtle),
+                              width: 0.85,
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          claiming
-                              ? 'Claiming...'
-                              : (drop.status == DropClaimStatus.claimed
-                                  ? 'Claimed'
-                                  : (drop.status == DropClaimStatus.alreadyOwned
-                                      ? 'In Library'
-                                      : 'Auto-Claim')),
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: isClaimed
-                                ? AureonColors.emeraldClaim
-                                : AureonColors.champagneLight,
+                          child: Text(
+                            claiming
+                                ? 'Claiming...'
+                                : (drop.status == DropClaimStatus.claimed
+                                    ? 'Claimed'
+                                    : (drop.status ==
+                                            DropClaimStatus.alreadyOwned
+                                        ? 'In Library'
+                                        : (needsVerify
+                                            ? 'Verify & Claim'
+                                            : 'Auto-Claim'))),
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: isClaimed
+                                  ? AureonColors.emeraldClaim
+                                  : AureonColors.champagneLight,
+                            ),
                           ),
                         ),
                       ),
@@ -1110,21 +1248,24 @@ class _VaultDropItemRow extends StatelessWidget {
                       Flexible(
                         child: Builder(
                           builder: (_) {
-                            final remaining =
-                                drop.endDate!.toUtc().difference(DateTime.now().toUtc());
+                            final remaining = drop.endDate!
+                                .toUtc()
+                                .difference(DateTime.now().toUtc());
                             final urgent = !isClaimed &&
                                 remaining.inMinutes > 0 &&
                                 remaining.inHours <= 24;
                             final label = urgent
-                                ? 'Ends in ${remaining.inHours.clamp(1, 24)}h ⚡'
+                                ? 'Ends in ${remaining.inHours.clamp(1, 24)}h · Claim Now'
                                 : 'Ends ${DateFormat('MMM d').format(drop.endDate!.toLocal())}';
                             return Text(
                               label,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight:
                                     urgent ? FontWeight.w600 : FontWeight.w400,
+                                fontFeatures: AureonColors.numericFeatures,
                                 color: urgent
                                     ? AureonColors.amberWarn
                                     : AureonColors.mutedSlate,
@@ -1158,38 +1299,50 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: (ok ? AureonColors.emeraldClaim : AureonColors.amberWarn)
-              .withValues(alpha: 0.14),
-          border: Border.all(
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        focusColor: AureonColors.champagne.withValues(alpha: 0.24),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
             color: (ok ? AureonColors.emeraldClaim : AureonColors.amberWarn)
-                .withValues(alpha: 0.5),
-            width: 0.8,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              ok ? Icons.check_circle_rounded : Icons.touch_app_rounded,
-              size: 13,
-              color: ok ? AureonColors.emeraldClaim : AureonColors.amberWarn,
+                .withValues(alpha: 0.14),
+            border: Border.all(
+              color: (ok ? AureonColors.emeraldClaim : AureonColors.amberWarn)
+                  .withValues(alpha: 0.5),
+              width: 0.8,
             ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                ok ? Icons.check_circle_rounded : Icons.touch_app_rounded,
+                size: 13,
                 color: ok ? AureonColors.emeraldClaim : AureonColors.amberWarn,
               ),
-            ),
-          ],
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: AureonColors.numericFeatures,
+                    color:
+                        ok ? AureonColors.emeraldClaim : AureonColors.amberWarn,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
