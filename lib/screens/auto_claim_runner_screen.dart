@@ -10,6 +10,7 @@ import '../services/auto_claim_scripts.dart';
 import '../services/native_sentinel_bridge.dart';
 import '../theme/aureon_theme.dart';
 import '../widgets/glossy_ui.dart';
+import 'account_webview_screen.dart';
 
 enum _QueueItemStatus {
   queued,
@@ -139,6 +140,13 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
           onPageFinished: (url) {
             if (!mounted) return;
             final lower = url.toLowerCase();
+            if (lower.contains('login.gog.com')) {
+              unawaited(
+                _controller
+                    ?.runJavaScript(AccountWebViewScreen.gogSocialSsoShimJs)
+                    .catchError((_) {}),
+              );
+            }
             setState(() {
               _currentUrl = url;
               if (lower != 'about:blank') {

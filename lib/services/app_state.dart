@@ -881,9 +881,13 @@ class AppState extends ChangeNotifier {
                 k.toUpperCase().startsWith('EPIC_') &&
                 k.toUpperCase().contains('SESSION'));
       case 'gog':
-        return cookies.containsKey('gog-al') ||
-            cookies.containsKey('STARSHIP') ||
-            cookies.keys.any((k) => k.startsWith('gog-'));
+        return (cookies['gog-al']?.isNotEmpty ?? false) ||
+            (cookies['gog_us']?.isNotEmpty ?? false) ||
+            (cookies['STARSHIP']?.isNotEmpty ?? false) ||
+            cookies.entries.any((e) =>
+                e.key.startsWith('gog-') &&
+                e.key != 'gog-lc' &&
+                e.value.isNotEmpty);
       case 'itch':
         return cookies.containsKey('itchio') ||
             cookies.containsKey('itchio_token');

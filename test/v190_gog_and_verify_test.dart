@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:aureon_vault/models/game_models.dart';
+import 'package:aureon_vault/screens/account_webview_screen.dart';
 import 'package:aureon_vault/screens/vault_autoclaim_screen.dart';
 import 'package:aureon_vault/services/app_state.dart';
 import 'package:aureon_vault/services/deals_service.dart';
@@ -17,19 +18,47 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('v1.9.0 GOG login & account-verified claim cleanup', () {
-    test('GOG portal config uses direct auth endpoint and covers login cookies',
+  group('v1.9.1 GOG login & account-verified claim cleanup', () {
+    test(
+        'GOG portal config uses web storefront client_id, registered redirect_uri, and strict auth cookies',
         () {
       final gog = ClaimPortalSite.byId('gog');
       expect(gog, isNotNull);
-      expect(gog!.loginUrl, startsWith('https://auth.gog.com/auth?'));
-      expect(gog.loginUrl, contains('redirect_uri='));
+      expect(gog!.loginUrl, startsWith('https://login.gog.com/auth?'));
+      expect(gog.loginUrl, contains('client_id=46755278331571209'));
+      expect(gog.loginUrl, isNot(contains('46899977096215655')));
+      expect(
+        gog.loginUrl,
+        contains(
+          'redirect_uri=https%3A%2F%2Fwww.gog.com%2Fon_login_success%3FreturnTo%3D%2Fen',
+        ),
+      );
       expect(gog.effectiveCookieUrls, contains('https://www.gog.com'));
       expect(gog.effectiveCookieUrls, contains('https://login.gog.com'));
       expect(gog.effectiveCookieUrls, contains('https://auth.gog.com'));
       expect(
         gog.effectiveCookieUrls,
         contains('https://external-accounts.gog.com'),
+      );
+
+      // Social SSO JS bridge & strict cookie detection checks
+      expect(
+        AccountWebViewScreen.gogSocialSsoShimJs,
+        contains('/login_process/'),
+      );
+      expect(
+        AppState.looksLikeAuthenticatedCookies('gog', {
+          'galaxy-login-s': 'session',
+          'gog_lc': 'IN_INR_en-US',
+          'gog-lc': 'IN_INR_en-US',
+        }),
+        isFalse,
+      );
+      expect(
+        AppState.looksLikeAuthenticatedCookies('gog', {
+          'gog-al': 'auth_token_abc',
+        }),
+        isTrue,
       );
     });
 

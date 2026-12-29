@@ -4,7 +4,7 @@
 
 **Unified Steam & Epic Games Launcher · 30+ Store Deep Discounts · 24/7 Background Free-Game Auto-Claimer (`Android APK` + Direct `Windows .EXE`)**
 
-Download the latest compiled Android APKs and standalone Windows PC `.exe` from **[Releases (`v1.9.0`)](https://github.com/XenoAshh/aureon-vault/releases/tag/v1.9.0)**:
+Download the latest compiled Android APKs and standalone Windows PC `.exe` from **[Releases (`v1.9.1`)](https://github.com/XenoAshh/aureon-vault/releases/tag/v1.9.1)**:
 - **`AureonVault-arm64.apk`** — Recommended for modern Android phones
 - **`AureonVault-armeabi-v7a.apk`** — Legacy 32-bit Android ARM devices
 - **`AureonVault-universal.apk`** — Universal Android APK (all CPU architectures)

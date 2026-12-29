@@ -29,6 +29,56 @@ class AccountWebViewScreen extends StatefulWidget {
   final ClaimPortalSite? portalSite;
   final bool openGiveawaysFirst;
 
+  static const String gogSocialSsoShimJs = r'''
+(function(){
+  try {
+    window.open = function(u){
+      if (u) { window.location.href = u; }
+      return { closed: false, focus: function(){}, close: function(){} };
+    };
+    if (window.__aureonGogPatched) return;
+    if (location.hostname.indexOf('login.gog.com') === -1) return;
+    window.__aureonGogPatched = true;
+    document.addEventListener('click', function(ev){
+      var t = ev.target;
+      var el = t && t.closest ? t.closest('[data-url*="external-accounts.gog.com"], [data-url*="/login_process/"], a[class*="ext-acc-"], button[class*="ext-acc-"]') : null;
+      if (!el) return;
+      var rawUrl = (el.getAttribute('data-url') || el.getAttribute('href') || '');
+      var m = rawUrl.match(/(?:providers|login_process)\/(google|steam|discord|xbox|apple)/i);
+      var provider = m ? m[1].toLowerCase() : null;
+      if (!provider) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      fetch('/login_process/' + provider, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      }).then(function(r){ return r.json(); }).then(function(data){
+        if (!data || !data.process_init_url || !data.process_id) return;
+        window.location.href = data.process_init_url;
+        if (window.__aureonGogPoll) clearInterval(window.__aureonGogPoll);
+        var ticks = 0;
+        window.__aureonGogPoll = setInterval(function(){
+          if (++ticks > 120) {
+            clearInterval(window.__aureonGogPoll);
+            return;
+          }
+          fetch('/login_process/' + data.process_id, { credentials: 'include' })
+            .then(function(r){ return r.json(); })
+            .then(function(st){
+              if (st && st.status === 'finished' && st.login_token) {
+                clearInterval(window.__aureonGogPoll);
+                window.location.replace('/on_login_success_external?login_token=' + encodeURIComponent(st.login_token));
+              }
+            }).catch(function(){});
+        }, 1000);
+      }).catch(function(){});
+    }, true);
+  } catch(_) {}
+})();
+''';
+
   const AccountWebViewScreen({
     super.key,
     required this.mode,
@@ -147,14 +197,20 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     setState(() {});
   }
 
+  bool _gogRecoveredMismatch = false;
+
   Future<void> _openInExternalBrowser([String? overrideUrl]) async {
+    final gogFallback = ClaimPortalSite.byId('gog')?.loginUrl ??
+        'https://login.gog.com/auth?client_id=46755278331571209&response_type=code&redirect_uri=https%3A%2F%2Fwww.gog.com%2Fon_login_success%3FreturnTo%3D%2Fen';
     final raw = (overrideUrl != null && overrideUrl.isNotEmpty)
         ? overrideUrl
         : (_currentUrl.isNotEmpty &&
                 !_currentUrl.startsWith('https://external-accounts.gog.com') &&
-                !_currentUrl.contains('accounts.google.com')
+                !_currentUrl.contains('accounts.google.com') &&
+                !_currentUrl.contains('redirect_uri_mismatch') &&
+                !_currentUrl.contains('46899977096215655')
             ? _currentUrl
-            : (_isGogPortal ? 'https://www.gog.com/en/account' : _initialUrl));
+            : (_isGogPortal ? gogFallback : _initialUrl));
     final uri = Uri.tryParse(raw);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -188,12 +244,47 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
             if (mounted) setState(() => _progress = p / 100.0);
           },
           onNavigationRequest: (req) {
+            final lower = req.url.toLowerCase();
+            if (lower.contains('external-accounts.gog.com/login/providers/') &&
+                !lower.contains('redirect_uri=')) {
+              final m = RegExp(
+                r'providers/(google|steam|discord|xbox|apple)',
+                caseSensitive: false,
+              ).firstMatch(lower);
+              if (m != null && _controller != null) {
+                final provider = m.group(1)!.toLowerCase();
+                unawaited(
+                  _controller!.runJavaScript('''
+                    (function(){
+                      fetch('/login_process/$provider', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                      }).then(function(r){ return r.json(); }).then(function(data){
+                        if (!data || !data.process_init_url || !data.process_id) return;
+                        window.location.href = data.process_init_url;
+                        if (window.__aureonGogPoll) clearInterval(window.__aureonGogPoll);
+                        var ticks = 0;
+                        window.__aureonGogPoll = setInterval(function(){
+                          if (++ticks > 120) { clearInterval(window.__aureonGogPoll); return; }
+                          fetch('/login_process/' + data.process_id, { credentials: 'include' })
+                            .then(function(r){ return r.json(); })
+                            .then(function(st){
+                              if (st && st.status === 'finished' && st.login_token) {
+                                clearInterval(window.__aureonGogPoll);
+                                window.location.replace('/on_login_success_external?login_token=' + encodeURIComponent(st.login_token));
+                              }
+                            }).catch(function(){});
+                        }, 1000);
+                      }).catch(function(){});
+                    })();
+                  ''').catchError((_) {}),
+                );
+                return NavigationDecision.prevent;
+              }
+            }
             if (_shouldOffloadToExternalBrowser(req.url)) {
-              unawaited(_openInExternalBrowser(
-                req.url.toLowerCase().contains('external-accounts.gog.com')
-                    ? req.url
-                    : req.url,
-              ));
+              unawaited(_openInExternalBrowser(req.url));
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;
@@ -224,10 +315,11 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
             setState(() => _currentUrl = url);
             try {
               await _controller?.runJavaScript(
-                'window.open = function(u){ if(u){ window.location.href = u; } return window; };',
+                AccountWebViewScreen.gogSocialSsoShimJs,
               );
             } catch (_) {}
             if (_isGogPortal) {
+              await _checkAndRecoverGogRedirectMismatch(url);
               _scheduleGogBlankCheck();
             }
             await _handlePageFinished(url);
@@ -246,6 +338,27 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     }
 
     _controller = controller;
+  }
+
+  Future<void> _checkAndRecoverGogRedirectMismatch(String url) async {
+    if (_controller == null || _gogRecoveredMismatch) return;
+    try {
+      final bodyTextRaw = await _controller!.runJavaScriptReturningResult(
+        '(function(){ var b=document.body; return b ? (b.innerText||"").slice(0,400) : ""; })();',
+      );
+      final bodyText = bodyTextRaw.toString().toLowerCase();
+      if (bodyText.contains('redirect_uri_mismatch') ||
+          url.toLowerCase().contains('redirect_uri_mismatch')) {
+        _gogRecoveredMismatch = true;
+        final validLogin = ClaimPortalSite.byId('gog')!.loginUrl;
+        if (mounted) {
+          setState(() {
+            _statusLabel = 'Refreshing GOG login with verified storefront client...';
+          });
+        }
+        await _controller?.loadRequest(Uri.parse(validLogin));
+      }
+    } catch (_) {}
   }
 
   void _scheduleGogBlankCheck() {
@@ -273,7 +386,10 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         lower.contains('ap/signin') ||
         lower.contains('/id/login') ||
         lower.contains('login.gog.com') ||
-        lower.contains('auth.gog.com');
+        lower.contains('auth.gog.com') ||
+        lower.contains('external-accounts.gog.com') ||
+        lower.contains('on_login_success') ||
+        lower.contains('redirect_uri_mismatch');
   }
 
   String _friendlyStatusForUrl(String url) {
@@ -293,7 +409,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
         return '${site.name} signed in ✓ — session saved';
       }
       if (site?.id == 'gog') {
-        return 'Sign in with email or tap Browser for Google login';
+        return 'Sign in with email or social SSO below';
       }
       return 'Sign in or register, then tap Save Session';
     }
@@ -353,11 +469,16 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     } else if (widget.mode == WebViewFlowMode.portalLogin &&
         widget.portalSite != null) {
       final site = widget.portalSite!;
+      final lowerUrl = url.toLowerCase();
+      if (lowerUrl.contains('redirect_uri_mismatch')) return;
       final cookies =
           await _bridge.getWebViewCookiesForUrls(site.effectiveCookieUrls);
-      final authenticated =
-          AppState.looksLikeAuthenticatedCookies(site.id, cookies) ||
-              (_sawAuthGate && !_isAuthGateUrl(url) && cookies.isNotEmpty);
+      final hasStrongCookie =
+          AppState.looksLikeAuthenticatedCookies(site.id, cookies);
+      final authenticated = site.id == 'gog'
+          ? hasStrongCookie
+          : (hasStrongCookie ||
+              (_sawAuthGate && !_isAuthGateUrl(url) && cookies.isNotEmpty));
       if (authenticated) {
         await widget.appState.markPortalLinked(site.id, true, cookies: cookies);
         if (mounted) {

@@ -797,7 +797,7 @@ class ClaimPortalSite {
       id: 'gog',
       name: 'GOG.com',
       loginUrl:
-          'https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fwww.gog.com%2Fon_login_success&response_type=code&layout=default',
+          'https://login.gog.com/auth?client_id=46755278331571209&response_type=code&redirect_uri=https%3A%2F%2Fwww.gog.com%2Fon_login_success%3FreturnTo%3D%2Fen',
       giveawaysUrl: 'https://www.gog.com/en/#giveaway',
       domainCheck: 'https://www.gog.com',
       cookieUrls: [
