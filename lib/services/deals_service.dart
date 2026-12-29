@@ -942,6 +942,189 @@ class DealsService {
     return AccountOwnershipStatus.unverifiable;
   }
 
+  static String _normalizeStoreTitle(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll(
+            RegExp(r'\s*\((?:itch\.?io|gog|steam|epic games?|drm-free)\)\s*$',
+                caseSensitive: false),
+            '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+  }
+
+  static bool isAuthenticatedItchPurchasesHtml(String html) {
+    final lower = html.toLowerCase();
+    if (lower.contains('<title>just a moment') ||
+        lower.contains('challenges.cloudflare') ||
+        lower.contains('_cf_chl_opt')) {
+      return false;
+    }
+    final hasLogout = lower.contains('/logout');
+    final hasPurchasesMarker = lower.contains('things you own') ||
+        lower.contains('my-purchases') ||
+        lower.contains('my library');
+    return hasLogout && hasPurchasesMarker;
+  }
+
+  /// Parses owned games from an authenticated `https://itch.io/my-purchases` HTML document.
+  static List<LibraryGame> parseItchPurchasesHtml(String html) {
+    final games = <LibraryGame>[];
+    final seen = <String>{};
+
+    void addCandidate(String? idHint, String href, String rawTitle, String img) {
+      final cleanTitle = rawTitle
+          .replaceAll(RegExp(r'<[^>]+>'), ' ')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&#39;', "'")
+          .replaceAll('&quot;', '"')
+          .replaceAll('\u200b', '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (cleanTitle.isEmpty) return;
+      final key = idHint != null && idHint.isNotEmpty
+          ? 'itch_$idHint'
+          : 'itch_${_normalizeStoreTitle(cleanTitle)}';
+      if (!seen.add(key)) return;
+      games.add(
+        LibraryGame(
+          id: key,
+          title: cleanTitle,
+          store: StorePlatform.itch,
+          imageUrl: img,
+          headerUrl: img,
+          subtitle: 'Verified in Itch.io Library',
+          genres: const ['Itch.io', 'Owned'],
+          storeUrl: href.isNotEmpty ? href : 'https://itch.io/my-purchases',
+          claimedViaSentinel: false,
+        ),
+      );
+    }
+
+    final cellStartPattern = RegExp(
+      r'<div[^>]*class="[^"]*game_cell[^"]*"[^>]*data-game_id="(\d+)"[^>]*>',
+      caseSensitive: false,
+    );
+    final cellStarts = cellStartPattern.allMatches(html).toList();
+    for (var i = 0; i < cellStarts.length; i++) {
+      final start = cellStarts[i].start;
+      final nextStart = i + 1 < cellStarts.length
+          ? cellStarts[i + 1].start
+          : html.length;
+      final sectionEnd = html.toLowerCase().indexOf('</section>', start);
+      final end = sectionEnd > start && sectionEnd < nextStart
+          ? sectionEnd
+          : nextStart;
+      final gameId = cellStarts[i].group(1) ?? '';
+      final block = html.substring(start, end);
+      final titleMatch = RegExp(
+        r'<a[^>]*class="[^"]*(?:title\s+game_link|game_link\s+title)[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(block);
+      final href = titleMatch?.group(1) ?? '';
+      final rawTitle = titleMatch?.group(2) ?? '';
+      final imgMatch = RegExp(
+        r'<img[^>]*(?:data-lazy_src|src)="([^"]+)"',
+        caseSensitive: false,
+      ).firstMatch(block);
+      addCandidate(gameId, href, rawTitle, imgMatch?.group(1) ?? '');
+    }
+
+    // Fallback: match any .title.game_link anchors directly if outer div wrapper differs
+    if (games.isEmpty) {
+      final linkPattern = RegExp(
+        r'<a[^>]*class="[^"]*(?:title[^"]*game_link|game_link[^"]*title)[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+        caseSensitive: false,
+        dotAll: true,
+      );
+      for (final m in linkPattern.allMatches(html)) {
+        addCandidate(null, m.group(1) ?? '', m.group(2) ?? '', '');
+      }
+    }
+
+    return games;
+  }
+
+  /// Checks `https://itch.io/my-purchases` using saved itch.io session cookies to verify ownership.
+  Future<AccountOwnershipStatus> verifyItchGameInAccount({
+    required String title,
+    String? claimUrl,
+    required Map<String, String> cookies,
+  }) async {
+    if (cookies.isEmpty) return AccountOwnershipStatus.unverifiable;
+    final normTarget = _normalizeStoreTitle(title);
+    if (normTarget.isEmpty) return AccountOwnershipStatus.unverifiable;
+
+    String? targetSlug;
+    final parsedClaim = Uri.tryParse(claimUrl ?? '');
+    if (parsedClaim != null && parsedClaim.host.contains('itch.io')) {
+      final segs = parsedClaim.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segs.isNotEmpty) {
+        targetSlug = '${parsedClaim.host.toLowerCase()}/${segs.first.toLowerCase()}';
+      }
+    }
+
+    try {
+      final cookieHeader =
+          cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      var sawAuthPage = false;
+      var hasUncheckedPages = false;
+
+      for (var page = 1; page <= 3; page++) {
+        final uri = page == 1
+            ? Uri.parse('https://itch.io/my-purchases')
+            : Uri.parse('https://itch.io/my-purchases?page=$page');
+        final resp = await _client
+            .get(
+              uri,
+              headers: {
+                'User-Agent': _userAgent,
+                'Cookie': cookieHeader,
+                'Referer': 'https://itch.io/',
+                'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+              },
+            )
+            .timeout(const Duration(seconds: 10));
+
+        if (resp.statusCode != 200) {
+          return AccountOwnershipStatus.unverifiable;
+        }
+        if (!isAuthenticatedItchPurchasesHtml(resp.body)) {
+          return AccountOwnershipStatus.unverifiable;
+        }
+        sawAuthPage = true;
+
+        final owned = parseItchPurchasesHtml(resp.body);
+        for (final g in owned) {
+          final normOwned = _normalizeStoreTitle(g.title);
+          if (normOwned.isNotEmpty &&
+              (normOwned == normTarget ||
+                  normOwned.contains(normTarget) ||
+                  normTarget.contains(normOwned))) {
+            return AccountOwnershipStatus.confirmedOwned;
+          }
+          if (targetSlug != null &&
+              g.storeUrl.toLowerCase().contains(targetSlug)) {
+            return AccountOwnershipStatus.confirmedOwned;
+          }
+        }
+
+        if (!resp.body.toLowerCase().contains('next_page')) {
+          break;
+        }
+        if (page == 3) {
+          hasUncheckedPages = true;
+        }
+      }
+
+      if (sawAuthPage && !hasUncheckedPages) {
+        return AccountOwnershipStatus.confirmedMissing;
+      }
+    } catch (_) {}
+    return AccountOwnershipStatus.unverifiable;
+  }
+
   StorePlatform _detectStoreFromText(String text) {
     final lower = text.toLowerCase();
     if (lower.contains('epic')) return StorePlatform.epic;

@@ -12,6 +12,7 @@ import '../services/app_state.dart';
 import '../services/pc_local_scanner.dart';
 import '../services/auto_claim_scripts.dart';
 import '../services/content_filter_service.dart';
+import '../services/deals_service.dart';
 import '../services/epic_service.dart';
 import '../services/native_sentinel_bridge.dart';
 import '../services/steam_service.dart';
@@ -31,6 +32,7 @@ class AccountWebViewScreen extends StatefulWidget {
   final FreeDropItem? dropToClaim;
   final ClaimPortalSite? portalSite;
   final bool openGiveawaysFirst;
+  final String? overrideInitialUrl;
 
   static const String gogSocialSsoShimJs = r'''
 (function(){
@@ -89,6 +91,7 @@ class AccountWebViewScreen extends StatefulWidget {
     this.dropToClaim,
     this.portalSite,
     this.openGiveawaysFirst = true,
+    this.overrideInitialUrl,
   });
 
   @override
@@ -129,6 +132,8 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   }
 
   String get _initialUrl {
+    final custom = widget.overrideInitialUrl;
+    if (custom != null && custom.isNotEmpty) return custom;
     switch (widget.mode) {
       case WebViewFlowMode.steamLogin:
         if (widget.openGiveawaysFirst && widget.appState.hasSteamCookies) {
@@ -419,6 +424,34 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
     return 'Tap Get / Add to Account below, then Mark Claimed';
   }
 
+  Future<String?> _readCurrentDomHtml() async {
+    if (_controller == null) return null;
+    try {
+      final raw = await _controller!
+          .runJavaScriptReturningResult('document.documentElement.outerHTML');
+      var html = raw.toString();
+      if (html.startsWith('"') && html.endsWith('"')) {
+        html = jsonDecode(html) as String;
+      }
+      return html;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _hasItchLogoutInDom() async {
+    if (_controller == null) return false;
+    try {
+      final raw = await _controller!.runJavaScriptReturningResult(
+        'Boolean(document.querySelector(\'a[href*="/logout"], form[action*="/logout"]\'))',
+      );
+      final s = raw.toString().toLowerCase();
+      return s == 'true' || s == '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _handlePageFinished(String url) async {
     if (_extracting || _completed) return;
     unawaited(_bridge.flushWebViewCookies());
@@ -478,10 +511,34 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
           await _bridge.getWebViewCookiesForUrls(site.effectiveCookieUrls);
       final hasStrongCookie =
           AppState.looksLikeAuthenticatedCookies(site.id, cookies);
-      final authenticated = site.id == 'gog'
+      var authenticated = site.id == 'gog'
           ? hasStrongCookie
           : (hasStrongCookie ||
               (_sawAuthGate && !_isAuthGateUrl(url) && cookies.isNotEmpty));
+
+      if (site.id == 'itch') {
+        final domLoggedIn = await _hasItchLogoutInDom();
+        authenticated = domLoggedIn && cookies.isNotEmpty;
+        if (domLoggedIn && lowerUrl.contains('itch.io/my-purchases')) {
+          await Future.delayed(const Duration(milliseconds: 450));
+          final html = await _readCurrentDomHtml();
+          if (html != null &&
+              DealsService.isAuthenticatedItchPurchasesHtml(html)) {
+            final owned = DealsService.parseItchPurchasesHtml(html);
+            await widget.appState
+                .markPortalLinked('itch', true, cookies: cookies);
+            await widget.appState.reconcileVerifiedItchLibrary(owned);
+            if (mounted) {
+              setState(() {
+                _statusLabel =
+                    'Itch.io library synced ✓ (${owned.length} owned)';
+              });
+            }
+            return;
+          }
+        }
+      }
+
       if (authenticated) {
         await widget.appState.markPortalLinked(site.id, true, cookies: cookies);
         if (mounted) {
@@ -1057,10 +1114,44 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                             final messenger = ScaffoldMessenger.of(context);
                             final nav = Navigator.of(context);
                             final site = widget.portalSite!;
+                            await _bridge.flushWebViewCookies();
                             final cookies =
                                 await _bridge.getWebViewCookiesForUrls(
                                     site.effectiveCookieUrls);
-                            await _bridge.flushWebViewCookies();
+                            var snackText = '${site.name} session saved ✓';
+
+                            if (site.id == 'itch') {
+                              final domLoggedIn = await _hasItchLogoutInDom();
+                              if (!domLoggedIn) {
+                                if (mounted) {
+                                  messenger.showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Please sign in to itch.io first — no active account session detected.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                                return;
+                              }
+                              if (_currentUrl
+                                  .toLowerCase()
+                                  .contains('itch.io/my-purchases')) {
+                                final html = await _readCurrentDomHtml();
+                                if (html != null &&
+                                    DealsService
+                                        .isAuthenticatedItchPurchasesHtml(
+                                            html)) {
+                                  final owned =
+                                      DealsService.parseItchPurchasesHtml(html);
+                                  await widget.appState
+                                      .reconcileVerifiedItchLibrary(owned);
+                                  snackText =
+                                      'Itch.io library synced ✓ (${owned.length} owned)';
+                                }
+                              }
+                            }
+
                             await widget.appState.markPortalLinked(
                               site.id,
                               true,
@@ -1068,11 +1159,7 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                             );
                             if (mounted) {
                               messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    '${site.name} session saved ✓',
-                                  ),
-                                ),
+                                SnackBar(content: Text(snackText)),
                               );
                               nav.pop(true);
                             }
@@ -1085,11 +1172,68 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                           label: 'Mark Claimed',
                           selected: true,
                           onTap: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final nav = Navigator.of(context);
                             await _bridge.flushWebViewCookies();
-                            await widget.appState
-                                .markEpicDropManuallyClaimed(widget.dropToClaim!);
-                            if (context.mounted) {
-                              Navigator.of(context).pop(true);
+                            final site = _activePortalSite;
+                            if (site != null) {
+                              final cookies = await _bridge
+                                  .getWebViewCookiesForUrls(
+                                      site.effectiveCookieUrls);
+                              final hasAuth = site.id == 'itch'
+                                  ? (cookies.isNotEmpty &&
+                                      await _hasItchLogoutInDom())
+                                  : (cookies.isNotEmpty &&
+                                      AppState.looksLikeAuthenticatedCookies(
+                                          site.id, cookies));
+                              if (hasAuth) {
+                                await widget.appState.markPortalLinked(
+                                  site.id,
+                                  true,
+                                  cookies: cookies,
+                                );
+                              }
+                            }
+
+                            var verifiedByDom = false;
+                            if (_controller != null) {
+                              try {
+                                final raw = await _controller!
+                                    .runJavaScriptReturningResult(
+                                  AutoClaimScripts.evaluateClaimStepJs(
+                                    dropId: widget.dropToClaim!.id,
+                                    hintStore: widget.dropToClaim!.store,
+                                  ),
+                                );
+                                final res = AutoClaimStepResult.fromJsResult(raw);
+                                verifiedByDom = res.status == 'claimed' ||
+                                    res.status == 'already_owned';
+                              } catch (_) {}
+                            }
+
+                            final ok = await widget.appState
+                                .markEpicDropManuallyClaimed(
+                              widget.dropToClaim!,
+                              verifiedInAccount: verifiedByDom,
+                            );
+                            if (!mounted) return;
+                            if (ok) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Verified "${widget.dropToClaim!.title}" in library ✓',
+                                  ),
+                                ),
+                              );
+                              nav.pop(true);
+                            } else {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Not confirmed in ${widget.dropToClaim!.store.label} account yet — complete Claim checkout first.',
+                                  ),
+                                ),
+                              );
                             }
                           },
                         ),

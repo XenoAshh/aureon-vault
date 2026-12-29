@@ -75,6 +75,7 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
   String _currentUrl = '';
   String _bannerMessage = 'Initializing Auto-Claim Vault engine...';
   DateTime? _itemStartedAt;
+  DateTime? _entryStartedAt;
   DateTime? _lastUserWaitResetAt;
   String? _desktopResolveUrl;
 
@@ -289,7 +290,9 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
     _readyToPollItem = false;
     _evaluatingTick = false;
     _waitingForUser = false;
-    _itemStartedAt = DateTime.now();
+    final now = DateTime.now();
+    _itemStartedAt = now;
+    _entryStartedAt = now;
     _lastUserWaitResetAt = null;
     _activeCompleter = Completer<void>();
 
@@ -335,10 +338,13 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
     }
 
     final started = _itemStartedAt ?? DateTime.now();
+    final totalStarted = _entryStartedAt ?? started;
     final elapsedMs = DateTime.now().difference(started).inMilliseconds;
+    final totalElapsedMs =
+        DateTime.now().difference(totalStarted).inMilliseconds;
 
     // Hard timeout when stuck without human login/CAPTCHA prompt
-    if (!_waitingForUser && elapsedMs > 38000) {
+    if (!_waitingForUser && (elapsedMs > 38000 || totalElapsedMs > 75000)) {
       await _finishActiveWebViewEntry(
         entry,
         portal,
@@ -374,6 +380,10 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
       if (!mounted || _stopped || token != _seqToken) return;
 
       final res = AutoClaimStepResult.fromJsResult(raw);
+
+      if (res.didAction && !_waitingForUser) {
+        _itemStartedAt = DateTime.now();
+      }
 
       if (mounted) {
         setState(() {
@@ -425,7 +435,9 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
         if (_waitingForUser && mounted) {
           setState(() {
             _waitingForUser = false;
-            _itemStartedAt = DateTime.now();
+            final now = DateTime.now();
+            _itemStartedAt = now;
+            _entryStartedAt = now;
             _bannerMessage =
                 'Claiming ${_currentIndex + 1} of ${_entries.length}: ${entry.drop.title}';
           });
@@ -535,22 +547,55 @@ class _AutoClaimRunnerScreenState extends State<AutoClaimRunnerScreen> {
     if (!_supportsWebView &&
         _desktopActionCompleter != null &&
         !_desktopActionCompleter!.isCompleted) {
-      await widget.appState.markEpicDropManuallyClaimed(entry.drop);
+      final ok = await widget.appState.markEpicDropManuallyClaimed(entry.drop);
       if (mounted) {
-        setState(() {
-          entry.status = _QueueItemStatus.claimed;
-          entry.statusLine = 'Claimed into ${entry.drop.store.label} ✓';
-        });
+        if (ok) {
+          setState(() {
+            entry.status = _QueueItemStatus.claimed;
+            entry.statusLine = 'Verified in ${entry.drop.store.label} ✓';
+          });
+          _desktopActionCompleter!.complete();
+        } else {
+          setState(() {
+            entry.statusLine =
+                'Not confirmed in ${entry.drop.store.label} library yet — complete checkout or Skip';
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Could not verify "${entry.drop.title}" in your ${entry.drop.store.label} account yet.',
+              ),
+            ),
+          );
+        }
       }
-      _desktopActionCompleter!.complete();
       return;
     }
+
+    var verifiedByDom = false;
+    if (_controller != null) {
+      try {
+        final raw = await _controller!.runJavaScriptReturningResult(
+          AutoClaimScripts.evaluateClaimStepJs(
+            dropId: entry.drop.id,
+            hintStore: entry.drop.store,
+          ),
+        );
+        final res = AutoClaimStepResult.fromJsResult(raw);
+        verifiedByDom =
+            res.status == 'claimed' || res.status == 'already_owned';
+      } catch (_) {}
+    }
+
     final portal = AppState.resolvePortalForDrop(entry.drop);
     await _finishActiveWebViewEntry(
       entry,
       portal,
       status: _QueueItemStatus.claimed,
-      message: 'Claimed into ${entry.drop.store.label} ✓',
+      message: verifiedByDom
+          ? 'Verified in ${entry.drop.store.label} ✓'
+          : 'Checking ${entry.drop.store.label} ownership...',
+      verifiedByAutomation: verifiedByDom,
     );
   }
 

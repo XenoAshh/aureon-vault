@@ -360,6 +360,61 @@ class AppState extends ChangeNotifier {
     }
     _ignoredDropIds = await _storage.loadIgnoredDropIds();
     _claimedRemovedDropIds = await _storage.loadClaimedRemovedDropIds();
+
+    if (!await _storage.hasItchCleanV193()) {
+      final beforeLibLen = _library.length;
+      final removedItchTitles = <String>{};
+      _library.removeWhere((g) {
+        if (g.store == StorePlatform.itch && g.claimedViaSentinel) {
+          removedItchTitles.add(g.title.toLowerCase().trim());
+          return true;
+        }
+        return false;
+      });
+      final beforeLogsLen = _claimLogs.length;
+      _claimLogs.removeWhere((l) {
+        if (l.store == StorePlatform.itch) {
+          removedItchTitles.add(l.title.toLowerCase().trim());
+          return true;
+        }
+        return false;
+      });
+      var changedDrops = false;
+      _freeDrops = _freeDrops.map((d) {
+        if (d.store == StorePlatform.itch &&
+            (d.status == DropClaimStatus.claimed ||
+                d.status == DropClaimStatus.alreadyOwned)) {
+          changedDrops = true;
+          return d.copyWith(
+            status: DropClaimStatus.available,
+            statusNote: 'Ready to claim & verify in itch.io library',
+          );
+        }
+        return d;
+      }).toList();
+      final beforeRemovedLen = _claimedRemovedDropIds.length;
+      if (removedItchTitles.isNotEmpty) {
+        _claimedRemovedDropIds.removeWhere(
+          (id) =>
+              id.startsWith('gp_') ||
+              removedItchTitles.any((t) => id.toLowerCase().contains(t)),
+        );
+      }
+      if (_library.length != beforeLibLen) {
+        await _storage.saveLibrary(_library);
+      }
+      if (_claimLogs.length != beforeLogsLen) {
+        await _storage.saveClaimLogs(_claimLogs);
+      }
+      if (changedDrops) {
+        await _storage.saveDrops(_freeDrops);
+      }
+      if (_claimedRemovedDropIds.length != beforeRemovedLen) {
+        await _storage.saveClaimedRemovedDropIds(_claimedRemovedDropIds);
+      }
+      await _storage.setItchCleanV193(true);
+    }
+
     if (_claimedRemovedDropIds.isNotEmpty) {
       final before = _freeDrops.length;
       _freeDrops.removeWhere((d) => _claimedRemovedDropIds.contains(d.id));
@@ -390,7 +445,9 @@ class AppState extends ChangeNotifier {
         }
         await _storage.setSteamCleanV15(true);
       }
+    }
 
+    if (startBackgroundTasks) {
       await _reconcilePortalCookies();
       final nativeLogs = await _bridge.pullNativeClaimLogs();
       if (nativeLogs.isNotEmpty) {
@@ -2019,6 +2076,15 @@ class AppState extends ChangeNotifier {
       );
     }
 
+    if (drop.store == StorePlatform.itch &&
+        (_portalCookies['itch']?.isNotEmpty ?? false)) {
+      return _dealsService.verifyItchGameInAccount(
+        title: drop.title,
+        claimUrl: drop.claimUrl,
+        cookies: _portalCookies['itch']!,
+      );
+    }
+
     return AccountOwnershipStatus.unverifiable;
   }
 
@@ -2077,6 +2143,8 @@ class AppState extends ChangeNotifier {
       } else if (drop.store != StorePlatform.steam &&
           drop.store != StorePlatform.epic &&
           drop.store != StorePlatform.gog &&
+          drop.store != StorePlatform.itch &&
+          drop.store != StorePlatform.indiegala &&
           hasClaimLog) {
         _recordClaimedToLibrary(drop);
         _freeDrops.removeWhere((d) => d.id == drop.id);
@@ -2432,8 +2500,8 @@ class AppState extends ChangeNotifier {
 
     final confirmed =
         accountCheck == AccountOwnershipStatus.confirmedOwned ||
-            verifiedInAccount ||
-            accountCheck == AccountOwnershipStatus.unverifiable;
+            (verifiedInAccount &&
+                accountCheck != AccountOwnershipStatus.confirmedMissing);
     if (confirmed) {
       await _finalizeVerifiedClaimAndRemove(
         drop,
@@ -2443,6 +2511,15 @@ class AppState extends ChangeNotifier {
       return true;
     }
 
+    _replaceDrop(
+      drop.copyWith(
+        status: DropClaimStatus.needsVerify,
+        statusNote:
+            'Could not verify in ${drop.store.label} library yet — complete Claim button & check My Library',
+      ),
+    );
+    await _storage.saveDrops(_freeDrops);
+    notifyListeners();
     return false;
   }
 
@@ -2470,6 +2547,86 @@ class AppState extends ChangeNotifier {
       await _storage.saveDrops(_freeDrops);
     }
     notifyListeners();
+  }
+
+  /// Reconciles verified owned games from `https://itch.io/my-purchases`
+  /// ("My Library -> Things you own"), preserving genuine itch purchases and
+  /// purging unverified ghost itch claims from Library, logs, and claimed IDs.
+  Future<int> reconcileVerifiedItchLibrary(List<LibraryGame> ownedGames) async {
+    final ownedTitles =
+        ownedGames.map((g) => g.title.toLowerCase().trim()).toSet();
+    final ownedIds = ownedGames.map((g) => g.id).toSet();
+    final removedGhostTitles = <String>{};
+
+    _library.removeWhere((g) {
+      if (g.store != StorePlatform.itch) return false;
+      final norm = g.title.toLowerCase().trim();
+      final matchesOwned =
+          ownedIds.contains(g.id) || ownedTitles.contains(norm);
+      if (!matchesOwned) {
+        removedGhostTitles.add(norm);
+        return true;
+      }
+      return false;
+    });
+
+    for (final owned in ownedGames) {
+      final norm = owned.title.toLowerCase().trim();
+      final idx = _library.indexWhere(
+        (g) =>
+            g.store == StorePlatform.itch &&
+            (g.id == owned.id || g.title.toLowerCase().trim() == norm),
+      );
+      if (idx >= 0) {
+        final existing = _library[idx];
+        _library[idx] = existing.copyWith(
+          imageUrl:
+              existing.imageUrl.isNotEmpty ? existing.imageUrl : owned.imageUrl,
+          headerUrl: existing.headerUrl.isNotEmpty
+              ? existing.headerUrl
+              : owned.headerUrl,
+          subtitle: 'Verified in Itch.io Library',
+          claimedViaSentinel: false,
+        );
+      } else {
+        _library.insert(0, owned);
+      }
+    }
+
+    if (removedGhostTitles.isNotEmpty) {
+      _claimLogs.removeWhere(
+        (l) =>
+            l.store == StorePlatform.itch &&
+            removedGhostTitles.contains(l.title.toLowerCase().trim()),
+      );
+      _claimedRemovedDropIds.removeWhere(
+        (id) =>
+            id.startsWith('gp_') ||
+            removedGhostTitles.any((t) => id.toLowerCase().contains(t)),
+      );
+      await _storage.saveClaimLogs(_claimLogs);
+      await _storage.saveClaimedRemovedDropIds(_claimedRemovedDropIds);
+    }
+
+    if (ownedTitles.isNotEmpty) {
+      final beforeDrops = _freeDrops.length;
+      for (final owned in ownedGames) {
+        final norm = owned.title.toLowerCase().trim();
+        _freeDrops.removeWhere((d) {
+          if (d.store != StorePlatform.itch) return false;
+          final dNorm = d.title.toLowerCase().trim();
+          return dNorm == norm || dNorm.contains(norm) || norm.contains(dNorm);
+        });
+      }
+      if (_freeDrops.length != beforeDrops) {
+        await _storage.saveDrops(_freeDrops);
+      }
+    }
+
+    await _storage.saveLibrary(_library);
+    await _syncToNativeBridge();
+    notifyListeners();
+    return ownedGames.length;
   }
 
   Future<void> updateDropNote(

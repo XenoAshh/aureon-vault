@@ -64,7 +64,8 @@ class AutoClaimScripts {
     var DROP_ID = $encodedDropId;
     var HINT_STORE = $encodedStore;
     window.__aureonAuto = window.__aureonAuto || {};
-    var st = window.__aureonAuto[DROP_ID] = window.__aureonAuto[DROP_ID] || {
+    var stKey = '__aureonAuto_' + DROP_ID;
+    var defaultSt = {
       tick: 0,
       ownedAtGet: 0,
       clickedGet: false,
@@ -79,12 +80,45 @@ class AutoClaimScripts {
       gogApiState: 'none',
       gogClickedCart: false,
       gogClickedCheckout: false,
+      itchCanonicalUrl: '',
+      itchPurchaseTicks: 0,
+      itchDownloadTicks: 0,
+      itchPostClaimTicks: 0,
+      itchVerifyTicks: 0,
       itchClickedBuy: false,
+      itchClickedBypass: false,
       itchClickedClaim: false,
+      itchVerifiedReloaded: false,
       indieGalaState: 'none',
+      indieGalaClickedAt: 0,
       primeClickedClaim: false,
       genericClicked: false
     };
+    var st = window.__aureonAuto[DROP_ID];
+    if (!st) {
+      st = {};
+      try {
+        var savedRaw = window.sessionStorage ? window.sessionStorage.getItem(stKey) : null;
+        if (savedRaw) {
+          var parsedSaved = JSON.parse(savedRaw);
+          if (parsedSaved &&
+              typeof parsedSaved === 'object' &&
+              (!parsedSaved.savedAt || (Date.now() - Number(parsedSaved.savedAt)) < 90000)) {
+            for (var sk in parsedSaved) {
+              if (Object.prototype.hasOwnProperty.call(parsedSaved, sk)) {
+                st[sk] = parsedSaved[sk];
+              }
+            }
+          }
+        }
+      } catch (_) {}
+      for (var dk in defaultSt) {
+        if (!Object.prototype.hasOwnProperty.call(st, dk)) {
+          st[dk] = defaultSt[dk];
+        }
+      }
+      window.__aureonAuto[DROP_ID] = st;
+    }
     st.tick++;
 
     var href = (window.location.href || '');
@@ -93,6 +127,16 @@ class AutoClaimScripts {
     var titleLower = (document.title || '').toLowerCase();
 
     function out(status, step, storeDetected, didAction) {
+      try {
+        if (window.sessionStorage) {
+          if (status === 'claimed' || status === 'already_owned' || status === 'skipped') {
+            window.sessionStorage.removeItem(stKey);
+          } else {
+            st.savedAt = Date.now();
+            window.sessionStorage.setItem(stKey, JSON.stringify(st));
+          }
+        }
+      } catch (_) {}
       return JSON.stringify({
         status: status,
         step: step,
@@ -747,65 +791,227 @@ class AutoClaimScripts {
     }
 
     // -----------------------------------------------------------------------
-    // 4. ITCH.IO (100% Off giveaway claim into logged-in Itch account)
+    // 4. ITCH.IO (3-step checkout: Game -> /purchase -> /download Claim -> Banner Verify)
     // -----------------------------------------------------------------------
     if (host.indexOf('itch.io') !== -1) {
-      if (hrefLower.indexOf('/login') !== -1 || hrefLower.indexOf('/register') !== -1) {
-        return out('needs_login', 'Sign in to Itch.io so the game saves to your account', 'itch', false);
+      if (/^just a moment/i.test(titleLower) ||
+          document.querySelector('.cf_challenge_container, #challenge-form, #challenge-running, iframe[src*="challenges.cloudflare"], iframe[src*="turnstile"]')) {
+        return out('needs_user', 'Complete itch.io security check below — auto-claim resumes', 'itch', false);
       }
 
-      var itchTxt = renderedTextLower(document);
-      if (itchTxt.indexOf('you own this game') !== -1 ||
-          itchTxt.indexOf('you claimed') !== -1 ||
-          itchTxt.indexOf('in your collection') !== -1) {
-        return out('claimed', 'Added straight to your Itch.io library ✓', 'itch', false);
+      if (hrefLower.indexOf('/login') !== -1 ||
+          hrefLower.indexOf('/register') !== -1 ||
+          hrefLower.indexOf('/user/login') !== -1) {
+        return out('needs_login', 'Sign in to itch.io so claimed games save to your library', 'itch', false);
       }
 
-      var hasUserPanel = Boolean(document.querySelector('#user_panel, .user_panel_widget, a.user_profile_link'));
-      var hasLoginBtn = Boolean(document.querySelector('a.login_button, #user_panel a[href*="/login"], a[href="https://itch.io/login"]'));
-      if (!hasUserPanel && hasLoginBtn && st.tick > 2) {
-        return out('needs_login', 'Sign in to Itch.io below to claim into your account', 'itch', false);
+      var itchPathSegs = (window.location.pathname || '/').replace(/^\\/+|\\/+\\\$/g, '').split('/');
+      var itchCanonical = (itchPathSegs.length >= 1 && itchPathSegs[0])
+          ? (window.location.origin + '/' + itchPathSegs[0])
+          : '';
+      var isPurchasePage = hrefLower.indexOf('/purchase') !== -1;
+      var isDownloadPage = hrefLower.indexOf('/download') !== -1;
+      if (!st.itchCanonicalUrl &&
+          itchCanonical &&
+          !isPurchasePage &&
+          !isDownloadPage &&
+          itchPathSegs[0] !== 'login' &&
+          itchPathSegs[0] !== 'register' &&
+          itchPathSegs[0] !== 'my-purchases') {
+        st.itchCanonicalUrl = itchCanonical;
       }
 
-      var claimBtn = document.querySelector(
-        'a.claim_to_account_btn, button.claim_to_account_btn, a.claim_btn, button.claim_btn, form[action*="/claim"] button[type="submit"], form[action*="/claim"] input[type="submit"]'
-      );
-      if (claimBtn && isVisibleEl(claimBtn) && !st.itchClickedClaim) {
-        st.itchClickedClaim = true;
-        realClick(claimBtn);
-        return out('working', 'Adding game to your Itch.io account...', 'itch', true);
-      }
-
-      if (!st.itchClickedBuy) {
-        var isOnSaleFree = itchTxt.indexOf('100% off') !== -1 ||
-            itchTxt.indexOf('\\x240.00') !== -1 ||
-            itchTxt.indexOf('download or claim') !== -1;
-        var buyBtn = document.querySelector('a.buy_btn, .button.buy_btn');
-        if (buyBtn && isVisibleEl(buyBtn) && isOnSaleFree) {
-          st.itchClickedBuy = true;
-          realClick(buyBtn);
-          return out('working', 'Opening Itch.io claim confirmation...', 'itch', true);
+      // Strictly verify ownership via itch.io's actual ownership banner (never "in your collection" or bare /download URL)
+      var ownedBanner = document.querySelector('.purchase_banner, .ownership_reason');
+      if (ownedBanner && isVisibleEl(ownedBanner)) {
+        if (st.itchClickedClaim || st.itchVerifiedReloaded) {
+          return out('claimed', 'Claimed & verified in your itch.io library ✓', 'itch', false);
         }
+        return out('already_owned', 'Already in your itch.io library ✓', 'itch', false);
       }
 
-      if (st.itchClickedClaim && hrefLower.indexOf('/download') !== -1) {
-        return out('claimed', 'Added to your Itch.io account ✓', 'itch', false);
+      // Reliable signed-out detection via actual navbar hrefs (/logout vs /login)
+      var itchNavLinks = document.querySelectorAll('a[href]');
+      var hasItchLogout = false;
+      var hasItchLogin = false;
+      for (var ia = 0; ia < itchNavLinks.length; ia++) {
+        var ah = (itchNavLinks[ia].getAttribute('href') || '').toLowerCase();
+        if (ah.indexOf('/logout') !== -1) hasItchLogout = true;
+        if (ah.indexOf('/login') !== -1) hasItchLogin = true;
+      }
+      if (!hasItchLogout && hasItchLogin && st.tick >= 2) {
+        return out('needs_login', 'Sign in to itch.io so claimed games save to your library', 'itch', false);
       }
 
-      if (st.tick > 10 && !st.itchClickedClaim && !st.itchClickedBuy) {
-        return out('skipped', 'Itch.io 100% sale claim button unavailable', 'itch', false);
+      // Find genuine final "Claim" control (never "Download or claim" buy_btn or "Add to collection")
+      function findItchFinalClaimControl() {
+        var direct = document.querySelectorAll(
+          'a.claim_to_account_btn, button.claim_to_account_btn, a.claim_btn, button.claim_btn, form[action*="/claim"] button[type="submit"], form[action*="/claim"] input[type="submit"]'
+        );
+        for (var d1 = 0; d1 < direct.length; d1++) {
+          if (isVisibleEl(direct[d1]) && !direct[d1].disabled) {
+            return direct[d1];
+          }
+        }
+        var allCtas = document.querySelectorAll('a, button, input[type="submit"]');
+        for (var d2 = 0; d2 < allCtas.length; d2++) {
+          var cand = allCtas[d2];
+          if (!isVisibleEl(cand) || cand.disabled) continue;
+          if (cand.querySelectorAll('a, button').length > 0) continue;
+          var cls = String(cand.className || '').toLowerCase();
+          if (cls.indexOf('buy_btn') !== -1 || cls.indexOf('collection') !== -1) continue;
+          var lbl = norm(cand.tagName === 'INPUT' ? cand.value : cand.textContent).toLowerCase();
+          if (/^claim(\\s+(game|this\\s+game|to\\s+account))?\$/.test(lbl)) {
+            return cand;
+          }
+        }
+        return null;
       }
 
-      return out('working', 'Checking Itch.io claim status...', 'itch', false);
+      var claimControl = findItchFinalClaimControl();
+      if (claimControl && !st.itchClickedClaim) {
+        var cHref = String(claimControl.getAttribute('href') || '').toLowerCase();
+        var cCls = String(claimControl.className || '').toLowerCase();
+        if (cHref.indexOf('/login') !== -1 || cCls.indexOf('login') !== -1) {
+          return out('needs_login', 'Sign in to itch.io to save this game to your library', 'itch', false);
+        }
+        st.itchClickedClaim = true;
+        st.itchPostClaimTicks = 0;
+        realClick(claimControl);
+        return out('working', 'Claiming game into your itch.io library...', 'itch', true);
+      }
+
+      // Step C: On /download/... after clicking Claim, reload canonical page to verify .purchase_banner
+      if (isDownloadPage) {
+        if (st.itchClickedClaim) {
+          st.itchPostClaimTicks++;
+          if (st.itchPostClaimTicks >= 3 && !st.itchVerifiedReloaded && (st.itchCanonicalUrl || itchCanonical)) {
+            st.itchVerifiedReloaded = true;
+            window.location.href = st.itchCanonicalUrl || itchCanonical;
+            return out('working', 'Verifying game inside your itch.io library...', 'itch', true);
+          }
+          return out('working', 'Confirming itch.io claim...', 'itch', false);
+        }
+
+        st.itchDownloadTicks++;
+        if (st.itchDownloadTicks >= 6) {
+          if (!st.itchVerifiedReloaded && (st.itchCanonicalUrl || itchCanonical)) {
+            st.itchVerifiedReloaded = true;
+            window.location.href = st.itchCanonicalUrl || itchCanonical;
+            return out('working', 'Checking if giveaway saved to your itch.io library...', 'itch', true);
+          }
+          return out('skipped', 'Itch.io giveaway is download-only (author disabled Add to Library)', 'itch', false);
+        }
+        return out('working', 'Inspecting itch.io download claim options...', 'itch', false);
+      }
+
+      // Step B: On /purchase -> click a.direct_download_btn ("No thanks, just take me to the downloads")
+      if (isPurchasePage) {
+        st.itchPurchaseTicks++;
+        var directDl = document.querySelector('a.direct_download_btn, .direct_download_btn');
+        if (!directDl) {
+          var pLinks = document.querySelectorAll('a, button');
+          for (var pl = 0; pl < pLinks.length; pl++) {
+            var pTxt = norm(pLinks[pl].textContent).toLowerCase();
+            if (/^no thanks,?\\s*(just\\s*)?take me to/.test(pTxt) && isVisibleEl(pLinks[pl])) {
+              directDl = pLinks[pl];
+              break;
+            }
+          }
+        }
+        if (directDl && isVisibleEl(directDl)) {
+          if (!st.itchClickedBypass) {
+            st.itchClickedBypass = true;
+            realClick(directDl);
+            return out('working', 'Proceeding to itch.io free claim page...', 'itch', true);
+          }
+          return out('working', 'Loading free itch.io claim page...', 'itch', false);
+        }
+        if (st.itchPurchaseTicks >= 6) {
+          return out('skipped', 'Itch.io offer is priced (100% free checkout unavailable)', 'itch', false);
+        }
+        return out('working', 'Checking itch.io checkout options...', 'itch', false);
+      }
+
+      // Step D fallback: Reloaded canonical page after claim, verify banner
+      if (st.itchVerifiedReloaded) {
+        st.itchVerifyTicks++;
+        if (st.itchVerifyTicks >= 4) {
+          return out('skipped', 'Itch.io did not add this giveaway to Things You Own (download-only or expired)', 'itch', false);
+        }
+        return out('working', 'Verifying ownership banner on itch.io...', 'itch', false);
+      }
+
+      // Step A: Canonical game page -> click buy_btn unless strictly paid
+      var buyBtn = document.querySelector('a.buy_btn[href], a.button.buy_btn[href], button.buy_btn, .buy_row a.buy_btn');
+      if (buyBtn && isVisibleEl(buyBtn) && !st.itchClickedBuy) {
+        var bTxt = norm(buyBtn.textContent).toLowerCase();
+        var bodyItch = renderedTextLower(document);
+        var hasFreeSignal = bodyItch.indexOf('100% off') !== -1 ||
+            bodyItch.indexOf('-100%') !== -1 ||
+            bodyItch.indexOf('\\x240.00') !== -1 ||
+            bodyItch.indexOf('download or claim') !== -1 ||
+            bTxt.indexOf('download') !== -1 ||
+            bTxt.indexOf('claim') !== -1;
+        if (!hasFreeSignal && /\\bbuy\\b/.test(bTxt)) {
+          return out('skipped', 'Itch.io 100% sale ended — now priced', 'itch', false);
+        }
+        st.itchClickedBuy = true;
+        st.itchPurchaseTicks = 0;
+        realClick(buyBtn);
+        return out('working', 'Opening itch.io claim flow...', 'itch', true);
+      }
+
+      if (st.tick > 18 && !st.itchClickedBuy && !st.itchClickedClaim) {
+        return out('skipped', 'Itch.io free claim button unavailable on page', 'itch', false);
+      }
+
+      return out('working', 'Loading itch.io store page...', 'itch', false);
     }
 
     // -----------------------------------------------------------------------
-    // 5. INDIEGALA (Exact CSRF + productId AJAX add-to-library)
+    // 5. INDIEGALA (Direct "ADD TO LIBRARY" DOM claim + reload verification)
     // -----------------------------------------------------------------------
     if (host.indexOf('indiegala.com') !== -1) {
+      if (/^just a moment/i.test(titleLower) ||
+          document.querySelector('.cf_challenge_container, #challenge-form, #challenge-running, iframe[src*="challenges.cloudflare"], iframe[src*="turnstile"]')) {
+        return out('needs_user', 'Complete IndieGala security check below — auto-claim resumes', 'indiegala', false);
+      }
       if (hrefLower.indexOf('/login') !== -1 || document.querySelector('input[name="password"]')) {
         return out('needs_login', 'Sign in to IndieGala — auto-claim resumes', 'indiegala', false);
       }
+
+      var igLinks = document.querySelectorAll('a[href]');
+      var hasIgLogout = false;
+      var hasIgLogin = false;
+      for (var igi = 0; igi < igLinks.length; igi++) {
+        var igHref = (igLinks[igi].getAttribute('href') || '').toLowerCase();
+        if (igHref.indexOf('logout') !== -1) hasIgLogout = true;
+        if (igHref.indexOf('/login') !== -1) hasIgLogin = true;
+      }
+      if (!hasIgLogout && hasIgLogin && st.tick >= 2) {
+        return out('needs_login', 'Sign in to IndieGala — auto-claim resumes', 'indiegala', false);
+      }
+
+      var igAddBtn = null;
+      var igCtas = document.querySelectorAll('a, button');
+      for (var igb = 0; igb < igCtas.length; igb++) {
+        var igEl = igCtas[igb];
+        if (!isVisibleEl(igEl) || igEl.disabled) continue;
+        if (/^add to library\$/i.test(norm(igEl.innerText || igEl.textContent))) {
+          igAddBtn = igEl;
+          break;
+        }
+      }
+
+      var igBody = renderedTextLower(document);
+      if (!igAddBtn && igBody.indexOf('just go to your library') !== -1) {
+        if (st.indieGalaState === 'claimed' || st.indieGalaState === 'clicked_verify') {
+          return out('claimed', 'Claimed & verified in your IndieGala library ✓', 'indiegala', false);
+        }
+        return out('already_owned', 'Already in your IndieGala library ✓', 'indiegala', false);
+      }
+
       if (st.indieGalaState === 'claimed') {
         return out('claimed', 'Claimed straight into IndieGala library ✓', 'indiegala', false);
       }
@@ -814,6 +1020,29 @@ class AutoClaimScripts {
       }
       if (st.indieGalaState === 'login') {
         return out('needs_login', 'Sign in to IndieGala to claim', 'indiegala', false);
+      }
+
+      if (igAddBtn && st.indieGalaState === 'none') {
+        st.indieGalaState = 'clicked_wait';
+        st.indieGalaClickedAt = Date.now();
+        realClick(igAddBtn);
+        return out('working', 'Clicking Add to Library on IndieGala...', 'indiegala', true);
+      }
+
+      if (st.indieGalaState === 'clicked_wait') {
+        if (igBody.indexOf('added!') !== -1 || Date.now() - st.indieGalaClickedAt > 3500) {
+          st.indieGalaState = 'clicked_verify';
+          window.location.reload();
+          return out('working', 'Verifying game in IndieGala library...', 'indiegala', true);
+        }
+        return out('working', 'Adding IndieGala freebie to library...', 'indiegala', false);
+      }
+
+      if (st.indieGalaState === 'clicked_verify') {
+        if (st.tick > 18) {
+          return out('skipped', 'IndieGala did not confirm ownership after Add to Library', 'indiegala', false);
+        }
+        return out('working', 'Checking IndieGala library status...', 'indiegala', false);
       }
 
       if (st.indieGalaState === 'none') {
@@ -842,6 +1071,10 @@ class AutoClaimScripts {
           }).catch(function() { st.indieGalaState = 'failed'; });
           return out('working', 'Claiming IndieGala freebie...', 'indiegala', true);
         }
+      }
+
+      if (st.tick > 18) {
+        return out('skipped', 'IndieGala Add to Library button unavailable', 'indiegala', false);
       }
       return out('working', 'Processing IndieGala freebie...', 'indiegala', false);
     }

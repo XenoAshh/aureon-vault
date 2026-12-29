@@ -374,6 +374,7 @@ class StorageService {
   }
 
   static const _kSteamCleanV15 = 'aureon_steam_clean_v15_v1';
+  static const _kItchCleanV193 = 'aureon_itch_clean_v193_v1';
 
   Future<bool> hasSteamCleanV15() async {
     final prefs = await _prefs;
@@ -383,5 +384,15 @@ class StorageService {
   Future<void> setSteamCleanV15(bool done) async {
     final prefs = await _prefs;
     await prefs.setBool(_kSteamCleanV15, done);
+  }
+
+  Future<bool> hasItchCleanV193() async {
+    final prefs = await _prefs;
+    return prefs.getBool(_kItchCleanV193) ?? false;
+  }
+
+  Future<void> setItchCleanV193(bool done) async {
+    final prefs = await _prefs;
+    await prefs.setBool(_kItchCleanV193, done);
   }
 }

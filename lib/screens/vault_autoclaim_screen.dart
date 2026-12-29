@@ -37,6 +37,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
     ClaimPortalSite site, {
     required WebViewFlowMode mode,
     required bool openGiveawaysFirst,
+    String? overrideInitialUrl,
   }) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -45,6 +46,7 @@ class VaultAutoClaimScreen extends StatelessWidget {
           appState: appState,
           portalSite: site,
           openGiveawaysFirst: openGiveawaysFirst,
+          overrideInitialUrl: overrideInitialUrl,
         ),
       ),
     );
@@ -133,9 +135,25 @@ class VaultAutoClaimScreen extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (site.id == 'itch')
+                    GlossyFilterPill(
+                      label: 'Sync My Library',
+                      selected: true,
+                      icon: Icons.library_add_check_rounded,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        _openPortalWebView(
+                          context,
+                          site,
+                          mode: WebViewFlowMode.portalLogin,
+                          openGiveawaysFirst: false,
+                          overrideInitialUrl: 'https://itch.io/my-purchases',
+                        );
+                      },
+                    ),
                   GlossyFilterPill(
                     label: 'Open Freebies Page',
-                    selected: true,
+                    selected: site.id != 'itch',
                     icon: Icons.open_in_new_rounded,
                     onTap: () {
                       Navigator.of(sheetCtx).pop();

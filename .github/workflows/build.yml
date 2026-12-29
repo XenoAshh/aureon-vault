@@ -102,7 +102,8 @@ jobs:
           path: dist-windows/
 
   publish_release:
-    needs: [ build_windows ]
+    needs: [ build_android, build_windows ]
+    if: always() && needs.build_windows.result == 'success' && (needs.build_android.result == 'success' || needs.build_android.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - name: Download built artifacts
@@ -112,15 +113,15 @@ jobs:
           merge-multiple: true
       - name: List staged release assets
         run: ls -lh release-assets/
-      - name: Create or update GitHub Release v1.9.2
+      - name: Create or update GitHub Release v1.9.3
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.9.2 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.9.2 release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view v1.9.3 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.9.3 release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create v1.9.2 release-assets/* \
+            gh release create v1.9.3 release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Aureon Vault v1.9.2" \
-              --notes "v1.9.2 — Removed top Aureon Vault header branding on Windows PC, gated Android APK CI builds behind manual dispatch to focus on fast standalone Windows .EXE builds, added 1-click Steam browser OpenID login + fixed Steam public library sync & multi-drive VDF/Registry detection, and added Epic PC local catcache + Order History JSON/cookie sync."
+              --title "Aureon Vault v1.9.3" \
+              --notes "v1.9.3 — Fixed itch.io 3-step checkout (Game -> /purchase direct_download_btn -> /download final Claim -> .purchase_banner ownership verify), fixed IndieGala ADD TO LIBRARY + reload verification, added sessionStorage state persistence across store redirects, purged pre-v1.9.3 phantom itch.io claims, added strict itch.io/my-purchases (Things you own) Sync & Library verification, and gated all manual/runner claims on real DOM or account ownership confirmation."
           fi
