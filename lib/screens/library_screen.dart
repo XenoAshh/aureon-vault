@@ -845,9 +845,21 @@ class _EmptyLibraryShowcase extends StatelessWidget {
           icon: appState.isWindowsPc
               ? Icons.computer_rounded
               : Icons.manage_accounts_outlined,
-          onTap: () {
+          onTap: () async {
             if (appState.isWindowsPc) {
-              appState.syncPcLocalGames();
+              final count = await appState.syncPcLocalGames(
+                linkDetectedSteamIfEmpty: true,
+              );
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    count > 0
+                        ? 'Synced $count installed PC games from local Steam & Epic libraries.'
+                        : 'No installed Steam/Epic games detected automatically. Sign in above or enter your SteamID64.',
+                  ),
+                ),
+              );
             } else {
               AccountsHubSheet.show(context, appState);
             }

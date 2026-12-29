@@ -1,7 +1,13 @@
-name: Build Aureon Vault APK & Windows EXE
+name: Build Aureon Vault Windows EXE (and Optional APK)
 
 on:
   workflow_dispatch:
+    inputs:
+      build_android:
+        description: 'Also build Android APKs'
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [ main, master ]
 
@@ -10,6 +16,7 @@ permissions:
 
 jobs:
   build_android:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_android == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +102,7 @@ jobs:
           path: dist-windows/
 
   publish_release:
-    needs: [ build_android, build_windows ]
+    needs: [ build_windows ]
     runs-on: ubuntu-latest
     steps:
       - name: Download built artifacts
@@ -105,15 +112,15 @@ jobs:
           merge-multiple: true
       - name: List staged release assets
         run: ls -lh release-assets/
-      - name: Create or update GitHub Release v1.9.1
+      - name: Create or update GitHub Release v1.9.2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.9.1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.9.1 release-assets/* --repo "${{ github.repository }}" --clobber
+          if gh release view v1.9.2 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.9.2 release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create v1.9.1 release-assets/* \
+            gh release create v1.9.2 release-assets/* \
               --repo "${{ github.repository }}" \
-              --title "Aureon Vault v1.9.1" \
-              --notes "v1.9.1 — Fixed GOG.com login/signup OAuth redirect_uri_mismatch error by switching from the desktop client ID to GOG's official web storefront OAuth client (client_id=46755278331571209) + registered returnTo callback, added /login_process/<provider> polling bridge so Google/Apple/Discord/Steam SSO completes cleanly in WebView without losing cookies, plus standalone AureonVault-Windows-x64.exe and Android APKs."
+              --title "Aureon Vault v1.9.2" \
+              --notes "v1.9.2 — Removed top Aureon Vault header branding on Windows PC, gated Android APK CI builds behind manual dispatch to focus on fast standalone Windows .EXE builds, added 1-click Steam browser OpenID login + fixed Steam public library sync & multi-drive VDF/Registry detection, and added Epic PC local catcache + Order History JSON/cookie sync."
           fi

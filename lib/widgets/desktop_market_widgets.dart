@@ -84,7 +84,7 @@ class DesktopRailSidebar extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Aureon Vault',
+                                'PC Launcher',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontFamily: 'Outfit',
@@ -93,7 +93,7 @@ class DesktopRailSidebar extends StatelessWidget {
                                 ),
                               ),
                               Text(
-                                'PC EDITION • INR ₹',
+                                'INR ₹ • UNIFIED VAULT',
                                 style: TextStyle(
                                   fontSize: 11,
                                   letterSpacing: 0.75,

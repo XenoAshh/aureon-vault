@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -36,9 +37,15 @@ class SingleDropClaimOutcome {
 }
 
 class AppState extends ChangeNotifier {
+  AppState({
+    SteamService? steamService,
+    EpicService? epicService,
+  })  : _steam = steamService ?? SteamService(),
+        _epic = epicService ?? EpicService();
+
   final StorageService _storage = StorageService();
-  final SteamService _steam = SteamService();
-  final EpicService _epic = EpicService();
+  final SteamService _steam;
+  final EpicService _epic;
   final DealsService _dealsService = DealsService();
   final ArtworkResolverService _artworkResolver = ArtworkResolverService();
   final NativeSentinelBridge _bridge = NativeSentinelBridge();
@@ -1075,19 +1082,26 @@ class AppState extends ChangeNotifier {
   }
 
   /// Windows PC (.exe): scans locally downloaded Steam & Epic Games folders (excluding Steam Family shared titles) and merges them in.
-  Future<int> syncPcLocalGames() async {
+  Future<int> syncPcLocalGames({bool linkDetectedSteamIfEmpty = false}) async {
     if (!PcLocalScanner.isWindowsDesktop) return 0;
-    final ownerId = _steam.extractSteamId64FromCookie(
+    String ownerId = _steam.extractSteamId64FromCookie(
           _steamCookies['steamLoginSecure'],
         ) ??
         _steamAccount.accountId;
+
+    if (ownerId.isEmpty && linkDetectedSteamIfEmpty) {
+      final detected = await PcLocalScanner.detectLoggedInSteamUsers();
+      if (detected.isNotEmpty && detected.first.steamId64.isNotEmpty) {
+        ownerId = detected.first.steamId64;
+      }
+    }
+
     final localGames = await PcLocalScanner.scanLocalInstalledGames(
       steamId64: ownerId.isNotEmpty ? ownerId : null,
     );
     if (localGames.isEmpty) return 0;
 
     final byId = {for (final g in _library) g.id: g};
-    int newAdded = 0;
     for (final loc in localGames) {
       final existing = byId[loc.id];
       if (existing != null) {
@@ -1098,14 +1112,56 @@ class AppState extends ChangeNotifier {
         );
       } else {
         byId[loc.id] = loc;
-        newAdded++;
       }
     }
     _library = byId.values.toList();
+
+    final steamTotal =
+        _library.where((g) => g.store == StorePlatform.steam).length;
+    final epicTotal =
+        _library.where((g) => g.store == StorePlatform.epic).length;
+
+    if (_steamAccount.isConnected) {
+      _steamAccount = _steamAccount.copyWith(
+        gameCount: steamTotal,
+        lastSyncedAt: DateTime.now(),
+      );
+      await _storage.saveAccount(_steamAccount);
+    } else if (linkDetectedSteamIfEmpty && steamTotal > 0) {
+      _steamAccount = LinkedAccount(
+        store: StorePlatform.steam,
+        isConnected: true,
+        displayName: ownerId.isNotEmpty ? 'Steam PC ($ownerId)' : 'Steam PC',
+        accountId: ownerId,
+        gameCount: steamTotal,
+        lastSyncedAt: DateTime.now(),
+        authMethod: 'PC Local Scan',
+      );
+      await _storage.saveAccount(_steamAccount);
+    }
+
+    if (_epicAccount.isConnected) {
+      _epicAccount = _epicAccount.copyWith(
+        gameCount: epicTotal,
+        lastSyncedAt: DateTime.now(),
+      );
+      await _storage.saveAccount(_epicAccount);
+    } else if (linkDetectedSteamIfEmpty && epicTotal > 0) {
+      _epicAccount = LinkedAccount(
+        store: StorePlatform.epic,
+        isConnected: true,
+        displayName: 'Epic PC Client',
+        gameCount: epicTotal,
+        lastSyncedAt: DateTime.now(),
+        authMethod: 'PC Local Cache',
+      );
+      await _storage.saveAccount(_epicAccount);
+    }
+
     await _storage.saveLibrary(_library);
     notifyListeners();
     unawaited(resolveMissingLibraryArtwork());
-    return localGames.length + (newAdded > 0 ? 0 : 0);
+    return localGames.length;
   }
 
   /// Enriches missing or unhashed artwork for ALL Epic & Steam library games so no cover is blank.
@@ -1300,12 +1356,47 @@ class AppState extends ChangeNotifier {
         return 'Could not resolve SteamID64 or vanity URL.';
       }
       final summary = await _steam.fetchProfileSummary(steamId64);
-      List<LibraryGame> games = [];
-      if (optionalApiKey != null && optionalApiKey.trim().isNotEmpty) {
-        games = await _steam.fetchOwnedGamesViaApi(
+      final trimmedKey = optionalApiKey?.trim();
+      final fetchedGames = await _steam.fetchOwnedGamesFromCookies(
+        _steamCookies,
+        fallbackSteamId64: steamId64,
+        fallbackApiKey:
+            (trimmedKey != null && trimmedKey.isNotEmpty) ? trimmedKey : null,
+      );
+      final games = List<LibraryGame>.from(fetchedGames);
+      if (PcLocalScanner.isWindowsDesktop) {
+        final localGames = await PcLocalScanner.scanLocalInstalledGames(
           steamId64: steamId64,
-          apiKey: optionalApiKey.trim(),
         );
+        final byId = <String, LibraryGame>{for (final g in games) g.id: g};
+        for (final loc in localGames) {
+          if (loc.store == StorePlatform.steam) {
+            final existing = byId[loc.id];
+            byId[loc.id] = existing != null
+                ? existing.copyWith(
+                    installedOnPc: true,
+                    launchUri: loc.launchUri,
+                    subtitle: 'Installed on PC',
+                  )
+                : loc;
+          }
+        }
+        games
+          ..clear()
+          ..addAll(byId.values);
+        final localEpic =
+            localGames.where((g) => g.store == StorePlatform.epic).toList();
+        if (localEpic.isNotEmpty) {
+          _mergeStoreLibrary(StorePlatform.epic, localEpic);
+          if (_epicAccount.isConnected) {
+            _epicAccount = _epicAccount.copyWith(
+              gameCount:
+                  _library.where((g) => g.store == StorePlatform.epic).length,
+              lastSyncedAt: DateTime.now(),
+            );
+            await _storage.saveAccount(_epicAccount);
+          }
+        }
       }
       if (games.isNotEmpty) {
         _mergeStoreLibrary(StorePlatform.steam, games);
@@ -1443,6 +1534,203 @@ class AppState extends ChangeNotifier {
     await _storage.saveLibrary(_library);
     await _syncToNativeBridge();
     notifyListeners();
+  }
+
+  /// Syncs Epic Games on PC (and mobile JSON/cookie fallback) via Epic Order History JSON, cookies/bearer token, and local Epic PC manifests/catcache.
+  Future<int> syncEpicPcOrJson({
+    String? rawOrderJsonOrCookie,
+    bool autoCheckPc = true,
+  }) async {
+    _syncingLibrary = true;
+    notifyListeners();
+    try {
+      final parsedGames = <LibraryGame>[];
+      final raw = rawOrderJsonOrCookie?.trim() ?? '';
+
+      if (raw.isNotEmpty) {
+        if (raw.startsWith('{') || raw.startsWith('[')) {
+          try {
+            final decoded = jsonDecode(raw);
+            final candidateEntries = <dynamic>[];
+            void collectEntries(dynamic node) {
+              if (node is List) {
+                for (final item in node) {
+                  collectEntries(item);
+                }
+              } else if (node is Map<String, dynamic>) {
+                if (node['orders'] is List) {
+                  for (final order in (node['orders'] as List)) {
+                    if (order is Map<String, dynamic> &&
+                        order['items'] is List) {
+                      candidateEntries.addAll(order['items'] as List);
+                    } else {
+                      candidateEntries.add(order);
+                    }
+                  }
+                } else if (node['elements'] is List) {
+                  candidateEntries.addAll(node['elements'] as List);
+                } else if (node['records'] is List) {
+                  candidateEntries.addAll(node['records'] as List);
+                } else if (node['data'] != null) {
+                  collectEntries(node['data']);
+                } else {
+                  candidateEntries.add(node);
+                }
+              }
+            }
+
+            collectEntries(decoded);
+            if (candidateEntries.isNotEmpty) {
+              parsedGames.addAll(
+                EpicService.parseEpicLibraryPayload(candidateEntries),
+              );
+              for (final entry in candidateEntries) {
+                if (entry is Map<String, dynamic>) {
+                  final title = (entry['description'] ??
+                          entry['title'] ??
+                          entry['offerName'] ??
+                          entry['productName'] ??
+                          '')
+                      .toString()
+                      .trim();
+                  if (title.isEmpty ||
+                      ContentFilterService.isSuspiciousOfferTitle(title)) {
+                    continue;
+                  }
+                  final ns = (entry['namespace'] ?? '').toString().trim();
+                  final offerId = (entry['offerId'] ??
+                          entry['catalogItemId'] ??
+                          entry['id'] ??
+                          '')
+                      .toString()
+                      .trim();
+                  final suffix = offerId.isNotEmpty
+                      ? offerId
+                      : (ns.isNotEmpty
+                          ? ns
+                          : title.toLowerCase().replaceAll(RegExp(r'\s+'), '_'));
+                  final id = 'epic_$suffix';
+                  final alreadyIn = parsedGames.any(
+                    (g) =>
+                        g.id == id ||
+                        g.title.toLowerCase() == title.toLowerCase(),
+                  );
+                  if (!alreadyIn) {
+                    parsedGames.add(
+                      LibraryGame(
+                        id: id,
+                        title: title,
+                        store: StorePlatform.epic,
+                        epicNamespace: ns.isNotEmpty ? ns : null,
+                        epicCatalogId: offerId.isNotEmpty ? offerId : null,
+                        imageUrl: '',
+                        headerUrl: '',
+                        subtitle: 'Epic Order History',
+                        storeUrl: 'https://store.epicgames.com/',
+                      ),
+                    );
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        } else {
+          final cookieMap = <String, String>{};
+          final cleaned = raw.replaceFirst(
+            RegExp(r'^cookie\s*:\s*', caseSensitive: false),
+            '',
+          );
+          if (cleaned.contains('=')) {
+            for (final part in cleaned.split(';')) {
+              final idx = part.indexOf('=');
+              if (idx > 0) {
+                final k = part.substring(0, idx).trim();
+                final v = part.substring(idx + 1).trim();
+                if (k.isNotEmpty && v.isNotEmpty) {
+                  cookieMap[k] = v;
+                }
+              }
+            }
+          } else if (cleaned.length > 20) {
+            cookieMap['EPIC_BEARER_TOKEN'] = cleaned;
+          }
+          if (cookieMap.isNotEmpty) {
+            _epicCookies = {..._epicCookies, ...cookieMap};
+            await _storage.saveCookies(StorePlatform.epic, _epicCookies);
+            await _storage.savePortalCookies('epic', _epicCookies);
+            final fetched = await _epic.fetchOwnedGamesFromCookies(_epicCookies);
+            parsedGames.addAll(fetched.games);
+            if ((fetched.displayName?.isNotEmpty ?? false) ||
+                (fetched.accountId?.isNotEmpty ?? false)) {
+              _epicAccount = _epicAccount.copyWith(
+                displayName: (fetched.displayName?.isNotEmpty ?? false)
+                    ? fetched.displayName
+                    : _epicAccount.displayName,
+                accountId: (fetched.accountId?.isNotEmpty ?? false)
+                    ? fetched.accountId
+                    : _epicAccount.accountId,
+              );
+            }
+          }
+        }
+      }
+
+      if (autoCheckPc && PcLocalScanner.isWindowsDesktop) {
+        final localEpic = await PcLocalScanner.scanEpicDesktopGames();
+        final byId = {for (final g in parsedGames) g.id: g};
+        for (final loc in localEpic) {
+          final existing = byId[loc.id];
+          if (existing != null) {
+            byId[loc.id] = existing.copyWith(
+              installedOnPc: existing.installedOnPc || loc.installedOnPc,
+              launchUri: loc.launchUri ?? existing.launchUri,
+              subtitle:
+                  loc.installedOnPc ? 'Installed on PC' : existing.subtitle,
+            );
+          } else {
+            byId[loc.id] = loc;
+          }
+        }
+        parsedGames
+          ..clear()
+          ..addAll(byId.values);
+      }
+
+      if (parsedGames.isNotEmpty) {
+        _mergeStoreLibrary(StorePlatform.epic, parsedGames);
+      }
+
+      final epicCount =
+          _library.where((g) => g.store == StorePlatform.epic).length;
+      if (parsedGames.isNotEmpty || _epicCookies.isNotEmpty || epicCount > 0) {
+        _epicAccount = LinkedAccount(
+          store: StorePlatform.epic,
+          isConnected: true,
+          displayName: _epicAccount.displayName.isNotEmpty
+              ? _epicAccount.displayName
+              : 'Epic Games PC',
+          accountId: _epicAccount.accountId,
+          avatarUrl: _epicAccount.avatarUrl,
+          gameCount: epicCount,
+          lastSyncedAt: DateTime.now(),
+          authMethod: raw.startsWith('{') || raw.startsWith('[')
+              ? 'Epic Order History JSON'
+              : (_epicCookies.isNotEmpty ? 'Session Cookies' : 'PC Local Cache'),
+        );
+        await _storage.saveAccount(_epicAccount);
+        _linkedPortals.add('epic');
+        await _storage.saveLinkedPortals(_linkedPortals);
+        await _storage.saveLibrary(_library);
+        await _syncToNativeBridge();
+        if (parsedGames.isNotEmpty) {
+          unawaited(resolveMissingLibraryArtwork());
+        }
+      }
+      return parsedGames.length;
+    } finally {
+      _syncingLibrary = false;
+      notifyListeners();
+    }
   }
 
   void _mergeStoreLibrary(StorePlatform store, List<LibraryGame> incoming) {

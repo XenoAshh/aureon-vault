@@ -6,7 +6,10 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../models/game_models.dart';
+import 'dart:io';
+import 'package:flutter/services.dart';
 import '../services/app_state.dart';
+import '../services/pc_local_scanner.dart';
 import '../services/auto_claim_scripts.dart';
 import '../services/content_filter_service.dart';
 import '../services/epic_service.dart';
@@ -1151,21 +1154,12 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
                             top: Radius.circular(24)),
                         child: WebViewWidget(controller: _controller!),
                       )
-                    : _DesktopWebFallback(
+                    : _PcBrowserPortalScreen(
+                        appState: widget.appState,
                         url: _initialUrl,
                         mode: widget.mode,
-                        onMarkDone: () async {
-                          if (widget.mode == WebViewFlowMode.portalLogin &&
-                              widget.portalSite != null) {
-                            await widget.appState
-                                .markPortalLinked(widget.portalSite!.id, true);
-                          } else if (widget.mode == WebViewFlowMode.guidedClaim &&
-                              widget.dropToClaim != null) {
-                            await widget.appState
-                                .markEpicDropManuallyClaimed(widget.dropToClaim!);
-                          }
-                          if (context.mounted) Navigator.of(context).pop(true);
-                        },
+                        portalSite: widget.portalSite,
+                        dropToClaim: widget.dropToClaim,
                       ),
               ),
               if (_currentUrl.isNotEmpty)
@@ -1194,65 +1188,609 @@ class _AccountWebViewScreenState extends State<AccountWebViewScreen> {
   }
 }
 
-class _DesktopWebFallback extends StatelessWidget {
+class _PcBrowserPortalScreen extends StatefulWidget {
+  final AppState appState;
   final String url;
   final WebViewFlowMode mode;
-  final VoidCallback onMarkDone;
+  final ClaimPortalSite? portalSite;
+  final FreeDropItem? dropToClaim;
 
-  const _DesktopWebFallback({
+  const _PcBrowserPortalScreen({
+    required this.appState,
     required this.url,
     required this.mode,
-    required this.onMarkDone,
+    this.portalSite,
+    this.dropToClaim,
   });
 
   @override
+  State<_PcBrowserPortalScreen> createState() => _PcBrowserPortalScreenState();
+}
+
+class _PcBrowserPortalScreenState extends State<_PcBrowserPortalScreen> {
+  final TextEditingController _steamIdController = TextEditingController();
+  final TextEditingController _steamApiKeyController = TextEditingController();
+  final TextEditingController _epicPasteController = TextEditingController();
+
+  bool _busy = false;
+  bool _waitingOpenId = false;
+  String? _statusMessage;
+  bool _statusIsError = false;
+  HttpServer? _openIdServer;
+  List<({String steamId64, String personaName, bool mostRecent})>
+      _localSteamUsers = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.mode == WebViewFlowMode.steamLogin) {
+      if (widget.appState.steamAccount.accountId.isNotEmpty) {
+        _steamIdController.text = widget.appState.steamAccount.accountId;
+      }
+      unawaited(_detectLocalSteamUsers());
+    } else if (widget.mode == WebViewFlowMode.epicLogin) {
+      unawaited(_tryAutoFillEpicClipboard());
+    }
+  }
+
+  @override
+  void dispose() {
+    _openIdServer?.close(force: true);
+    _steamIdController.dispose();
+    _steamApiKeyController.dispose();
+    _epicPasteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _detectLocalSteamUsers() async {
+    final users = await PcLocalScanner.detectLoggedInSteamUsers();
+    if (!mounted) return;
+    setState(() {
+      _localSteamUsers = users;
+      if (_steamIdController.text.trim().isEmpty && users.isNotEmpty) {
+        _steamIdController.text = users.first.steamId64;
+      }
+    });
+  }
+
+  Future<void> _tryAutoFillEpicClipboard() async {
+    try {
+      final clip = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = clip?.text?.trim() ?? '';
+      if (text.isNotEmpty &&
+          (text.contains('"orders"') ||
+              text.contains('"namespace"') ||
+              text.contains('EPIC_BEARER_TOKEN') ||
+              text.contains('EPIC_SSO')) &&
+          _epicPasteController.text.trim().isEmpty &&
+          mounted) {
+        setState(() {
+          _epicPasteController.text = text;
+          _statusMessage =
+              'Detected Epic order history / session data in clipboard — ready to sync.';
+          _statusIsError = false;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _launchExternal(String targetUrl) async {
+    final uri = Uri.tryParse(targetUrl);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  Future<void> _startSteamOpenIdBrowserFlow() async {
+    await _openIdServer?.close(force: true);
+    setState(() {
+      _waitingOpenId = true;
+      _statusIsError = false;
+      _statusMessage =
+          'Opening Steam OpenID in your default browser… Complete Sign In there.';
+    });
+
+    try {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _openIdServer = server;
+      final port = server.port;
+      final returnTo = 'http://127.0.0.1:$port/steam_callback';
+      final authUri = Uri.https('steamcommunity.com', '/openid/login', {
+        'openid.ns': 'http://specs.openid.net/auth/2.0',
+        'openid.mode': 'checkid_setup',
+        'openid.return_to': returnTo,
+        'openid.realm': 'http://127.0.0.1:$port',
+        'openid.identity':
+            'http://specs.openid.net/auth/2.0/identifier_select',
+        'openid.claimed_id':
+            'http://specs.openid.net/auth/2.0/identifier_select',
+      });
+      await launchUrl(authUri, mode: LaunchMode.externalApplication);
+
+      String? capturedSteamId;
+      await for (final req in server.timeout(const Duration(minutes: 4))) {
+        if (req.uri.path.contains('favicon')) {
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+          continue;
+        }
+        final claimedId = req.uri.queryParameters['openid.claimed_id'] ?? '';
+        capturedSteamId =
+            RegExp(r'(\d{17})').firstMatch(claimedId)?.group(1);
+
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.contentType = ContentType.html;
+        req.response.write('''
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Steam Linked</title></head>
+<body style="margin:0;min-height:100svh;display:flex;align-items:center;justify-content:center;background:#08080A;color:#F4EFE8;font-family:system-ui,sans-serif;">
+  <div style="max-width:440px;padding:28px;border-radius:18px;border:1px solid rgba(229,197,163,0.4);background:#181512;text-align:center;">
+    <h2 style="color:#E5C5A3;margin-top:0;">${capturedSteamId != null ? 'Steam Account Linked' : 'Steam Sign-In Cancelled'}</h2>
+    <p style="color:#AEA69C;line-height:1.5;">${capturedSteamId != null ? 'SteamID64 $capturedSteamId was sent back to the PC Launcher. You can close this browser tab.' : 'No SteamID was returned. Close this tab and try again.'}</p>
+  </div>
+</body>
+</html>
+''');
+        await req.response.close();
+        if (req.uri.path.contains('steam_callback')) break;
+      }
+
+      await server.close(force: true);
+      if (identical(_openIdServer, server)) _openIdServer = null;
+      if (!mounted) return;
+      setState(() => _waitingOpenId = false);
+
+      if (capturedSteamId != null && capturedSteamId.isNotEmpty) {
+        _steamIdController.text = capturedSteamId;
+        await _handleDoneSave();
+      } else {
+        setState(() {
+          _statusIsError = true;
+          _statusMessage =
+              'Steam browser sign-in did not return a SteamID64. Paste your profile URL or ID below.';
+        });
+      }
+    } catch (e) {
+      await _openIdServer?.close(force: true);
+      _openIdServer = null;
+      if (!mounted) return;
+      setState(() {
+        _waitingOpenId = false;
+        _statusIsError = true;
+        _statusMessage = 'Browser callback stopped: $e';
+      });
+    }
+  }
+
+  Future<void> _handleDoneSave() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _statusIsError = false;
+      _statusMessage = 'Syncing account & library…';
+    });
+
+    try {
+      if (widget.mode == WebViewFlowMode.steamLogin) {
+        var idInput = _steamIdController.text.trim();
+        if (idInput.isEmpty && _localSteamUsers.isNotEmpty) {
+          idInput = _localSteamUsers.first.steamId64;
+        }
+        if (idInput.isEmpty && widget.appState.steamAccount.accountId.isNotEmpty) {
+          idInput = widget.appState.steamAccount.accountId;
+        }
+
+        if (idInput.isEmpty) {
+          final localCount = await widget.appState.syncPcLocalGames(
+            linkDetectedSteamIfEmpty: true,
+          );
+          if (!mounted) return;
+          if (localCount > 0) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Synced $localCount installed PC games.'),
+              ),
+            );
+            Navigator.of(context).pop(true);
+            return;
+          }
+          setState(() {
+            _statusIsError = true;
+            _statusMessage =
+                'Click "Sign in with Steam (Browser)" or enter your SteamID64 / profile URL first.';
+          });
+          return;
+        }
+
+        final err = await widget.appState.connectSteamManual(
+          idOrVanityUrl: idInput,
+          optionalApiKey: _steamApiKeyController.text.trim(),
+        );
+        final steamCount =
+            widget.appState.computeLibraryWorthBreakdown().steamCount;
+        if (!mounted) return;
+        if (err != null) {
+          setState(() {
+            _statusIsError = true;
+            _statusMessage = err;
+          });
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              steamCount > 0
+                  ? 'Steam connected — synced $steamCount games!'
+                  : 'Steam linked, but 0 games were visible. Make Steam Profile -> Game Details Public (or paste an API Key).',
+            ),
+          ),
+        );
+        if (steamCount > 0) {
+          Navigator.of(context).pop(true);
+        } else {
+          setState(() {
+            _statusIsError = true;
+            _statusMessage =
+                'Linked Steam ($idInput), but 0 games are visible yet. Open "Steam Privacy Settings" -> set Game Details to Public, or paste a Steam API key, then click Done / Save again.';
+          });
+        }
+        return;
+      }
+
+      if (widget.mode == WebViewFlowMode.epicLogin) {
+        if (_epicPasteController.text.trim().isEmpty) {
+          await _tryAutoFillEpicClipboard();
+        }
+        final pasted = _epicPasteController.text.trim();
+        await widget.appState.syncEpicPcOrJson(
+          rawOrderJsonOrCookie: pasted.isNotEmpty ? pasted : null,
+          autoCheckPc: true,
+        );
+        final epicTotal =
+            widget.appState.computeLibraryWorthBreakdown().epicCount;
+        if (!mounted) return;
+        if (epicTotal > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Epic Games synced — $epicTotal games in Vault!'),
+            ),
+          );
+          Navigator.of(context).pop(true);
+        } else {
+          setState(() {
+            _statusIsError = true;
+            _statusMessage =
+                'No local Epic games found and no Order History JSON pasted. Click "1. Open Epic Login", then "2. Open Orders JSON", press Ctrl+A & Ctrl+C in your browser, paste below, and click Done / Save.';
+          });
+        }
+        return;
+      }
+
+      if (widget.mode == WebViewFlowMode.portalLogin &&
+          widget.portalSite != null) {
+        await widget.appState.markPortalLinked(widget.portalSite!.id, true);
+      } else if (widget.mode == WebViewFlowMode.guidedClaim &&
+          widget.dropToClaim != null) {
+        await widget.appState.markEpicDropManuallyClaimed(widget.dropToClaim!);
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: GlossyGlassCard(
-          padding: const EdgeInsets.all(24),
-          highlight: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.open_in_browser_rounded,
-                  size: 40, color: AureonColors.champagne),
-              const SizedBox(height: 16),
-              const Text(
-                'PC Browser Portal',
-                style: TextStyle(
-                  fontFamily: 'Outfit',
-                  fontSize: 22,
-                  color: AureonColors.champagne,
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'Open the website in your PC browser to sign in or claim the free game, then tap Save.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AureonColors.warmGrey, fontSize: 13),
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                alignment: WrapAlignment.center,
-                children: [
-                  GlossyFilterPill(
-                    label: 'Open in Browser',
-                    selected: true,
-                    onTap: () => launchUrl(Uri.parse(url),
-                        mode: LaunchMode.externalApplication),
-                  ),
-                  GlossyFilterPill(
-                    label: 'Done / Save',
-                    selected: false,
-                    onTap: onMarkDone,
-                  ),
+    final isSteam = widget.mode == WebViewFlowMode.steamLogin;
+    final isEpic = widget.mode == WebViewFlowMode.epicLogin;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 580),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  AureonColors.obsidianElevated,
+                  AureonColors.obsidianBase,
                 ],
               ),
-            ],
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AureonColors.borderChampagne),
+              boxShadow: const [
+                BoxShadow(
+                  color: AureonColors.shadowWarmDeep,
+                  blurRadius: 28,
+                  offset: Offset(0, 14),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AureonColors.champagne.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AureonColors.borderChampagne),
+                      ),
+                      child: Icon(
+                        isSteam
+                            ? Icons.sports_esports_rounded
+                            : (isEpic
+                                ? Icons.store_mall_directory_rounded
+                                : Icons.public_rounded),
+                        color: AureonColors.champagne,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isSteam
+                                ? 'Steam PC Sign-In & Sync'
+                                : (isEpic
+                                    ? 'Epic Games PC Sign-In & Sync'
+                                    : 'PC Browser Portal'),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: AureonColors.ivoryText,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isSteam
+                                ? 'One-click browser OpenID sign-in + local Steam drive scan'
+                                : (isEpic
+                                    ? 'Sync installed Epic PC cache + browser Order History JSON'
+                                    : 'Complete action in your system browser, then click Done / Save'),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AureonColors.warmGrey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                if (isSteam) ...[
+                  if (_localSteamUsers.isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AureonColors.obsidianMid,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AureonColors.borderChampagne),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.verified_user_rounded,
+                            size: 18,
+                            color: AureonColors.emeraldClaim,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Detected Steam PC client: ${_localSteamUsers.first.personaName} (${_localSteamUsers.first.steamId64})',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AureonColors.ivoryText,
+                                fontFeatures: AureonColors.numericFeatures,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed:
+                            _busy ? null : _startSteamOpenIdBrowserFlow,
+                        icon: _waitingOpenId
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.login_rounded, size: 18),
+                        label: Text(
+                          _waitingOpenId
+                              ? 'Waiting for Browser…'
+                              : 'Sign in with Steam (Browser)',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _launchExternal(
+                          'https://steamcommunity.com/my/edit/settings',
+                        ),
+                        icon: const Icon(Icons.lock_open_rounded, size: 17),
+                        label: const Text('Steam Privacy Settings'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _steamIdController,
+                    style: const TextStyle(
+                      color: AureonColors.ivoryText,
+                      fontFeatures: AureonColors.numericFeatures,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'SteamID64 or Profile URL',
+                      hintText:
+                          '7656119... or https://steamcommunity.com/id/yourname',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _steamApiKeyController,
+                    obscureText: true,
+                    style: const TextStyle(color: AureonColors.ivoryText),
+                    decoration: const InputDecoration(
+                      labelText: 'Steam Web API Key (optional, if profile private)',
+                      hintText: 'Optional 32-char key from steamcommunity.com/dev/apikey',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ] else if (isEpic) ...[
+                  const Text(
+                    '1. Log in to Epic in Chrome/Edge.\n2. Open Orders JSON, press Ctrl+A then Ctrl+C.\n3. Paste below (or leave blank to scan installed PC Epic games only) and click Done / Save.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: AureonColors.warmGrey,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: () => _launchExternal(
+                          ClaimPortalSite.byId('epic')!.loginUrl,
+                        ),
+                        icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                        label: const Text('1. Open Epic Login'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _launchExternal(
+                          'https://www.epicgames.com/account/v2/payment/ajaxGetOrderHistory?sortDir=DESC&sortBy=DATE&locale=en-US',
+                        ),
+                        icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                        label: const Text('2. Open Orders JSON'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final clip =
+                              await Clipboard.getData(Clipboard.kTextPlain);
+                          if (clip?.text != null && mounted) {
+                            setState(() {
+                              _epicPasteController.text = clip!.text!.trim();
+                              _statusIsError = false;
+                              _statusMessage =
+                                  'Pasted clipboard data. Click Done / Save to import.';
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.content_paste_rounded, size: 17),
+                        label: const Text('Paste Clipboard'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _epicPasteController,
+                    maxLines: 4,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AureonColors.ivoryText,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText:
+                          'Epic Order History JSON / Session Cookie (optional for full owned list)',
+                      hintText: '{"orders": [...]} or EPIC_BEARER_TOKEN=...',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ] else ...[
+                  Text(
+                    widget.url,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AureonColors.mutedSlate,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _launchExternal(widget.url),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open in Browser'),
+                    ),
+                  ),
+                ],
+                if (_statusMessage != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: (_statusIsError
+                              ? AureonColors.coralAlert
+                              : AureonColors.emeraldClaim)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: (_statusIsError
+                                ? AureonColors.coralAlert
+                                : AureonColors.emeraldClaim)
+                            .withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      _statusMessage!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: _statusIsError
+                            ? AureonColors.coralAlert
+                            : AureonColors.emeraldClaim,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => Navigator.of(context).pop(false),
+                      child: const Text('Cancel'),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: _busy ? null : _handleDoneSave,
+                      icon: _busy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.check_circle_outline_rounded,
+                              size: 18),
+                      label: Text(_busy ? 'Syncing…' : 'Done / Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

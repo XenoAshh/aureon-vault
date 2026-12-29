@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'screens/home_shell.dart';
 import 'services/app_state.dart';
 import 'theme/aureon_theme.dart';
@@ -45,8 +46,10 @@ class _AureonVaultAppState extends State<AureonVaultApp> {
 
   @override
   Widget build(BuildContext context) {
+    final isWindowsDesktop =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
     return MaterialApp(
-      title: 'Aureon Vault',
+      title: isWindowsDesktop ? '' : 'Aureon Vault',
       debugShowCheckedModeBanner: false,
       theme: AureonTheme.buildTheme(),
       home: HomeShell(appState: _appState),
