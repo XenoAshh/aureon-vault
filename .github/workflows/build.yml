@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build_android:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_android == true
+    if: github.event_name == 'workflow_dispatch' && (inputs.build_android == true || github.event.inputs.build_android == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
